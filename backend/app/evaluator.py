@@ -668,7 +668,7 @@ def release_feedback(payload: dict) -> None:
                 text(
                     "SELECT submission_id FROM app.score_ledger_entries "
                     "WHERE component = 'code_review' AND kind = 'award' AND submission_id IN "
-                    "(SELECT unnest(:sids::uuid[]))"
+                    "(SELECT unnest(CAST(:sids AS uuid[])))"
                 ),
                 {"sids": [str(a["id"]) for a in accepts]},
             )
@@ -685,7 +685,7 @@ def release_feedback(payload: dict) -> None:
                         text(
                             "SELECT b.code, b.challenge_version_id::text AS cid, b.points FROM gt.gt_bugs b "
                             "WHERE (b.code, b.challenge_version_id) IN "
-                            "(SELECT unnest(:codes::varchar[]) AS code, unnest(:cids::uuid[]) AS cid)"
+                            "(SELECT unnest(CAST(:codes AS varchar[])) AS code, unnest(CAST(:cids AS uuid[])) AS cid)"
                         ),
                         {
                             "codes": [a["matched_bug_code"] for a in pending_accepts],
@@ -697,7 +697,15 @@ def release_feedback(payload: dict) -> None:
                 )
             for br in bug_rows:
                 gt_bug_points[(br["code"], br["cid"])] = float(br["points"])
-        stage_max = _stage_max_points(session, stage_id)
+        version_ids = [
+            str(v)
+            for v in session.execute(
+                text("SELECT DISTINCT challenge_version_id FROM app.assignments WHERE stage_id = CAST(:s AS uuid)"),
+                {"s": stage_id},
+            ).scalars()
+        ]
+        with gt_session() as gts_max:
+            stage_max = _stage_max_points(gts_max, version_ids)
         for a in pending_accepts:
             bug_points = gt_bug_points.get((a["matched_bug_code"], str(a["challenge_version_id"])), 0.0)
             pts = compute_award_points(
@@ -761,13 +769,21 @@ def release_feedback(payload: dict) -> None:
         )
 
 
-def _stage_max_points(session, stage_id: str) -> float:
-    rows = session.execute(
+def _stage_max_points(gts, version_ids: list[str]) -> float:
+    """Sum of GT bug points for a stage's challenge versions, via the GT session.
+
+    GT schema reads MUST go through the gt_admin session (AGENTS.md trust
+    boundary; the app_api role cannot read gt at all). The caller resolves
+    the stage's challenge version ids from the app schema first.
+    """
+    if not version_ids:
+        return 0.0
+    rows = gts.execute(
         text(
-            "SELECT COALESCE(SUM(b.points), 0) FROM gt.gt_bugs b WHERE b.challenge_version_id IN "
-            "(SELECT challenge_version_id FROM app.assignments WHERE stage_id = CAST(:s AS uuid))"
+            "SELECT COALESCE(SUM(points), 0) FROM gt.gt_bugs "
+            "WHERE challenge_version_id IN (SELECT unnest(CAST(:v AS uuid[])))"
         ),
-        {"s": stage_id},
+        {"v": version_ids},
     ).scalar_one()
     return float(rows or 0)
 

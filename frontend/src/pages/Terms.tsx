@@ -50,7 +50,28 @@ export default function Terms() {
         </p>
       </Panel>
 
-      <Panel exhibit="EX-05" title="5. Safe harbor">
+      <Panel exhibit="EX-05" title="5. Data processing, integrity monitoring and consent">
+        <p>
+          By signing in for the first time you accept the rules version current at that moment, which includes the
+          data processing described in the privacy notice; acceptance is recorded per rules version and is
+          versioned and auditable.
+        </p>
+        <p>
+          Login events (hashed IP address, browser user agent, timestamps) are recorded for anti-collusion
+          analysis, including cross-team same-IP comparison. Your first-login rules acceptance covers this
+          collection, and the retention schedule of the privacy notice applies to it. You can see your own active
+          sessions on the Account page and revoke them remotely; revoking a session signs that device out
+          immediately.
+        </p>
+        <p>
+          The report form you are writing is persisted locally in your browser's IndexedDB and synced as a
+          server-side draft. Drafts hold only your report text and form choices — no credentials and no answer keys
+          are stored locally on your device. Data subject requests (access, correction, deletion, objection) go to
+          the organizers through the published coordinator contact in the footer.
+        </p>
+      </Panel>
+
+      <Panel exhibit="EX-06" title="6. Safe harbor">
         <p>
           A good-faith security report about the platform itself, delivered privately to the organizers without
           exploitation beyond the minimum needed to demonstrate the issue, will not lead to disqualification or

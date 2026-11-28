@@ -354,6 +354,19 @@ export interface SystemHealth {
   environment: string
   runner_enabled: boolean
   ai_assessment_enabled: boolean
+  feature_flags?: Record<string, boolean>
+}
+
+/** REM-036: one row of GET /v1/ops/flags. */
+export interface FeatureFlag {
+  name: string
+  description: string
+  overlay_enabled: boolean | null
+  ceiling_enabled: boolean
+  effective_enabled: boolean
+  reason: string | null
+  changed_at: string | null
+  ceiling_setting: string | null
 }
 
 export interface ExportFile {

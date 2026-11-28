@@ -11,11 +11,12 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .config import cors_origins, settings, validate_production_config
+from .deps import Principal, require_staff
 from .errors import ApiError, api_error_handler, unhandled_error_handler
 from .routers import (
     admin,
@@ -65,6 +66,13 @@ def _client_version_lt(candidate: str, minimum: str) -> bool:
         return parts(candidate) < parts(minimum)
     except Exception:  # noqa: BLE001 - comparison must never crash the request
         return False
+
+
+# REM-036: runtime feature flags (operator kill switches) live in the
+# app.feature_flags table; backend/app/feature_flags.py owns the catalog,
+# the fail-closed environment ceilings and the read cache. GET /v1/ops/flags
+# (staff view) and POST /v1/admin/ops/flags/{name} (admin + step-up, audited)
+# are the only surfaces.
 
 
 @asynccontextmanager
@@ -168,7 +176,23 @@ def create_app() -> FastAPI:
         return response
 
     app.add_exception_handler(ApiError, api_error_handler)
-    app.add_exception_handler(Exception, unhandled_error_handler)
+
+    # REM-056: every unhandled 500 gets a request-correlated structured log
+    # (request id, route, method, error class) so incident diagnosis does not
+    # depend on guessing from a generic client error. The response envelope
+    # already carries the same request id.
+    @app.exception_handler(Exception)
+    async def logged_unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", "-")
+        log.error(
+            "unhandled_error request_id=%s method=%s route=%s error=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            f"{exc.__class__.__module__}.{exc.__class__.__name__}: {exc}",
+            exc_info=exc,
+        )
+        return await unhandled_error_handler(request, exc)
 
     for router in (
         public.router,
@@ -186,12 +210,76 @@ def create_app() -> FastAPI:
         app.include_router(router, prefix="/v1")
 
     @app.get("/health")
-    def health():
+    def health(request: Request, detail: str | None = None):
         from .db import health_probe
 
         probe = health_probe()
         status = 200 if probe["database_app"] == "up" else 503
-        return JSONResponse(status_code=status, content={"status": "ok" if status == 200 else "degraded", **probe})
+        body = {"status": "ok" if status == 200 else "degraded", **probe}
+        # REM-056: staff-only ?detail=full adds worker/queue signals for
+        # incident diagnosis. The principal is resolved from the bearer
+        # header (401 without a token, 403 for non-staff); queue depth and
+        # lease owners come from the app.jobs table via the app session.
+        if detail == "full":
+            from .deps import get_principal
+
+            principal = get_principal(request)
+            if principal.role not in ("reviewer", "organizer", "admin"):
+                raise ApiError("AUTH_FORBIDDEN")
+            from .db import app_session
+
+            with app_session() as s:
+                from sqlalchemy import text as _text
+
+                jobs = s.execute(_text("SELECT status, count(*) FROM app.jobs GROUP BY status")).all()
+                running = s.execute(
+                    _text(
+                        "SELECT lease_owner, max(updated_at) FROM app.jobs WHERE status='running' GROUP BY lease_owner"
+                    )
+                ).all()
+            body["jobs"] = {r[0]: int(r[1]) for r in jobs}
+            body["worker_lease_owners"] = [
+                {"lease_owner": r[0], "last_seen": r[1].isoformat() if r[1] else None} for r in running
+            ]
+        return JSONResponse(status_code=status, content=body)
+
+    @app.get("/v1/ops/flags")
+    def ops_flags(p: Principal = Depends(require_staff())):
+        """REM-036: current runtime feature flags (staff-only view)."""
+        from .feature_flags import status as flags_status
+
+        return {"flags": flags_status()}
+
+    @app.get("/readyz")
+    def readyz():
+        """REM-056: readiness = the app can actually serve traffic.
+
+        Lightweight liveness stays on /health; readiness adds the schema
+        state (migrations applied) and the app.jobs table so a booting API
+        that has not migrated yet, or a DB that lost its schema, is reported
+        NOT ready rather than half-broken. 503 body carries the failed probe.
+        """
+        from sqlalchemy import text as _text
+
+        from .db import app_session, health_probe
+
+        probe = health_probe()
+        checks: dict[str, str] = {"database_app": probe.get("database_app", "down")}
+        if checks["database_app"] == "up":
+            try:
+                with app_session() as s:
+                    s.execute(_text("SELECT 1 FROM app.schema_migrations LIMIT 1"))
+                    s.execute(_text("SELECT 1 FROM app.jobs LIMIT 1"))
+                checks["schema"] = "up"
+            except Exception:  # noqa: BLE001 - readiness reports the failure, not the reason
+                checks["schema"] = "down"
+        else:
+            checks["schema"] = "unknown"
+        ready = checks["database_app"] == "up" and checks.get("schema") == "up"
+        return JSONResponse(
+            status_code=200 if ready else 503,
+            content={"status": "ready" if ready else "not-ready", "checks": checks},
+        )
 
     @app.get("/")
     def root() -> dict:

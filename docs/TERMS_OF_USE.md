@@ -3,6 +3,7 @@ Status: v1 draft for organizer review, 2026-11-22
 Open fields:
 - [TO BE FILLED: club contact email]
 - [TO BE FILLED: formal legal review sign-off, pre-publication checklist item]
+- [TO BE FILLED: ops contact email for privacy and data-subject requests]
 
 # Terms of Use (Fall Back platform)
 
@@ -55,11 +56,30 @@ The conduct rules of the competition apply here in full. In summary:
 ## 4. Data processing and consent
 
 Platform data processing is described in the privacy notice
-(docs/PRIVACY_NOTICE.md and the /privacy page). By activating your account
-you accept the rules version current at activation, which includes the data
-processing described there; acceptance is recorded per rules version, and a
-new version requires a new acceptance before submissions continue. Consent
-is therefore versioned and auditable, not implied.
+(docs/PRIVACY_NOTICE.md and the /privacy page). By signing in for the first
+time you accept the rules version current at that moment, which includes the
+data processing described there; acceptance is recorded per rules version,
+and a new version requires a new acceptance before submissions continue.
+Consent is therefore versioned and auditable, not implied.
+
+Integrity monitoring and consent to it: login events (hashed IP address,
+browser user agent, timestamps) are recorded for anti-collusion analysis,
+including cross-team same-IP comparison. Your first-login rules acceptance
+covers this collection, and the retention schedule of the privacy notice
+applies to it.
+
+Session and device visibility: you can see your own active sessions
+(device, sign-in date, last-seen time) on the Account page and revoke them
+remotely. Revoking a session signs that device out immediately.
+
+Workspace drafts: the report form you are writing is persisted locally in
+your browser's IndexedDB and synced as a server-side draft so you can
+continue after a refresh or a device change. Drafts hold only your report
+text and form choices — no credentials and no answer keys are stored
+locally on your device.
+
+Data subject requests (access, correction, deletion, or objection) go to
+the organizers at [TO BE FILLED: ops contact email].
 
 ## 5. Intellectual property
 

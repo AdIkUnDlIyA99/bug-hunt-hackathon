@@ -71,7 +71,7 @@ def _member(s, p: Principal) -> dict:
     row = (
         s.execute(
             text(
-                "SELECT tm.team_id, t.name AS team_name, t.event_id, t.status AS team_status, "
+                "SELECT tm.team_id, t.name AS team_name, t.event_id, "
                 "e.tenant_id, e.status AS event_status, e.config AS event_config "
                 "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                 "JOIN app.events e ON e.id = t.event_id "
@@ -916,8 +916,8 @@ def repo_tree(
         require_team_in_tenant(s, str(member["team_id"]), p.tenant_id)
         require_event_in_tenant(s, str(member["event_id"]), p.tenant_id)
         _require_live_event(member)
-        _require_released_stage_content(s, member, p)  # REM-014: stage start-time gate on content routes
         lvl = _readable_level(s, p, member, level)
+        _require_released_stage_content(s, member, p, lvl)  # REM-014: gate the level actually read
         choice = _team_choice(s, str(member["team_id"]))
         if choice is None:
             raise ApiError("REPO_NOT_LOCKED")
@@ -1106,6 +1106,13 @@ def submit_level(
 ):
     require_rules_accepted(p)
     rate_limit(f"level_submit:{p.id}", limit=10, window_s=60)
+    # REM-036: operator kill switch. The runtime overlay is read per request
+    # (short-TTL cache, fail closed); submissions stay open unless an admin
+    # has explicitly disabled the flag.
+    from ..feature_flags import is_enabled as flag_enabled
+
+    if not flag_enabled("flag_submissions_enabled"):
+        raise ApiError("SUBMISSIONS_DISABLED")
     if not 1 <= level_no <= flow.LEVEL_COUNT:
         raise ApiError("NOT_FOUND")
     payload_hash = security.canonical_payload_hash(body.model_dump())
@@ -1113,8 +1120,6 @@ def submit_level(
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
-        if member["team_status"] != "active":
-            raise ApiError("AUTH_FORBIDDEN", message="This team cannot submit.")
         event_id = str(member["event_id"])
         team_id = str(member["team_id"])
         flow.init_participant_flow(s, event_id, p.id)
@@ -1458,9 +1463,12 @@ def create_run(p: Principal = Depends(get_principal)):
     # admin record_test_results). Do not set runner_enabled=true in production
     # without the isolation boundary in place.
     from ..config import settings
+    from ..feature_flags import is_enabled as flag_enabled
 
     rate_limit(f"run:{p.id}", limit=10, window_s=60)
-    if not settings.runner_enabled:
+    # REM-036: the environment ceiling (settings.runner_enabled) stays the
+    # fail-closed gate; the runtime kill switch can only disable further.
+    if not settings.runner_enabled or not flag_enabled("flag_runner_enabled"):
         raise ApiError(
             "RUNNER_UNAVAILABLE",
             message="Running code is disabled for this event. Your drafts are saved and you can submit your work.",
@@ -1471,7 +1479,106 @@ def create_run(p: Principal = Depends(get_principal)):
 @router.get("/runs/{run_id}")
 def get_run(run_id: str, p: Principal = Depends(get_principal)):
     from ..config import settings
+    from ..feature_flags import is_enabled as flag_enabled
 
-    if not settings.runner_enabled:
+    if not settings.runner_enabled or not flag_enabled("flag_runner_enabled"):
         raise ApiError("RUNNER_UNAVAILABLE")
     raise ApiError("NOT_FOUND")
+
+
+# --- hidden functional tests (REM-043) ------------------------------------------
+#
+# REM-043: hidden GT test cases were manual-only because the runner path was
+# missing. When an operator configures settings.hidden_test_runner_path, this
+# endpoint executes the documented runner against the team's locked repo and
+# returns structured results; without a configured runner it fails with
+# HIDDEN_TESTS_UNAVAILABLE (501) instead of a bare RUNNER_UNAVAILABLE, so the
+# manual two-person protocol from admin record_test_results stays the fallback.
+# ADR-010 still applies: the configured runner must be the isolated runner; a
+# plain subprocess here is the operator's explicit opt-in.
+
+
+@router.post("/levels/{level_no}/tests/run")
+def run_hidden_tests(level_no: int, request: Request, p: Principal = Depends(get_principal)):
+    """Run hidden functional tests for this level's locked repo (REM-043)."""
+    import subprocess
+
+    from ..config import settings
+    from ..feature_flags import is_enabled as flag_enabled
+
+    require_rules_accepted(p)
+    if not 1 <= level_no <= flow.LEVEL_COUNT:
+        raise ApiError("NOT_FOUND")
+    rate_limit(f"hidden_tests:{p.id}", limit=10, window_s=60)
+    # REM-036: runtime kill switch for the hidden-test path (fail closed).
+    if not flag_enabled("flag_hidden_tests_enabled"):
+        raise ApiError(
+            "HIDDEN_TESTS_UNAVAILABLE",
+            message="Hidden functional tests are temporarily disabled by the operators. "
+            "Scoring continues via the recorded manual test results.",
+        )
+    runner = settings.hidden_test_runner_path
+    if not runner:
+        raise ApiError(
+            "HIDDEN_TESTS_UNAVAILABLE",
+            message="Hidden functional tests are not available: the runner is not configured. "
+            "Scoring continues via the recorded manual test results.",
+        )
+    with app_session() as s:
+        member = _member(s, p)
+        _require_live_event(member)
+        require_team_in_tenant(s, str(member["team_id"]), p.tenant_id)
+        require_event_in_tenant(s, str(member["event_id"]), p.tenant_id)
+        choice = _team_choice(s, str(member["team_id"]))
+        if choice is None:
+            raise ApiError("REPO_NOT_LOCKED")
+        challenge_version_id = _challenge_of_choice(s, choice)
+        # REM-043: per-test evidence trail; do not accept only aggregate values.
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="tests.hidden_run",
+            entity_type="challenge_version",
+            entity_id=challenge_version_id,
+            request_id=request.state.request_id,
+            details={"level": level_no, "runner": runner},
+            event_scope=f"event:{member['event_id']}",
+        )
+    timeout = int(settings.hidden_test_runner_timeout_s)
+    try:
+        proc = subprocess.run(  # operator-configured runner, fixed argv
+            [runner, str(level_no), str(member["team_id"]), challenge_version_id],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ApiError(
+            "HIDDEN_TESTS_UNAVAILABLE", message=f"The test runner exceeded the {timeout}s timeout."
+        ) from None
+    except OSError:
+        raise ApiError(
+            "HIDDEN_TESTS_UNAVAILABLE", message="The configured test runner could not be executed."
+        ) from None
+    stdout = proc.stdout.decode(errors="replace")[-4000:]
+    stderr = proc.stderr.decode(errors="replace")[-2000:]
+    return {
+        "level_no": level_no,
+        "runner_configured": True,
+        "exit_code": proc.returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+        "tests_passed": None if proc.returncode != 0 else _runner_count(stdout, "tests_passed"),
+        "tests_total": None if proc.returncode != 0 else _runner_count(stdout, "tests_total"),
+    }
+
+
+def _runner_count(stdout: str, key: str) -> int | None:
+    """Extract one integer field from the runner's JSON stdout, if parseable."""
+    try:
+        parsed = jsonlib.loads(stdout)
+        value = parsed[key]
+        return int(value) if isinstance(value, int | float) and value >= 0 else None
+    except (ValueError, TypeError, KeyError):
+        return None

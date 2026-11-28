@@ -86,8 +86,11 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
     assert all(level["max_points"] == 275 for level in levels)
 
     initial = pc.get("/v1/team/score").json()
-    assert initial["points"] == 0
-    assert initial["total"] == 0
+    # REM-009: points/total are redacted (null) until the stage's feedback
+    # is released; only structure and evaluation status are visible.
+    assert initial["points"] is None
+    assert initial["total"] is None
+    assert initial["released"] is False
     assert len(initial["levels"]) == 4
     assert all(level["evaluation_status"] == "not_submitted" for level in initial["levels"])
 
@@ -102,7 +105,10 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
     completed = pc.get("/v1/team/score").json()["levels"]
     level_one = next(level for level in completed if level["level_no"] == 1)
     assert level_one["evaluation_status"] == "complete"
-    assert level_one["score"] == 0
+    # REM-009: the completed score itself stays hidden until feedback release.
+    assert level_one["score"] is None
+    assert level_one["points"] is None
+    assert level_one["released"] is False
     assert level_one["max_points"] == 275
 
     from app.db import app_session
@@ -138,11 +144,24 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
                 reason_code="TEST_POINTS",
             )
 
+    # REM-009: release the stage feedback, then the ledger becomes visible.
+    from flow_helpers import organizer_client
+
+    oc = organizer_client(client)
+    ended = oc.post(f"/v1/admin/stages/{ids[3]}/control", json={"action": "end", "reason": "test setup: end level 1"})
+    assert ended.status_code == 200, ended.text
+    released = oc.post(
+        f"/v1/admin/stages/{ids[3]}/release", json={"action": "release", "reason": "test setup: release L1"}
+    )
+    assert released.status_code == 200, released.text
+    worker_drain()
+
     scored = pc.get("/v1/team/score").json()
     level_one = next(level for level in scored["levels"] if level["level_no"] == 1)
     assert level_one["score"] == 5
     assert level_one["points"] == 35
     assert level_one["total"] == 35
+    assert level_one["released"] is True
     assert scored["points"] == 35
     assert scored["total"] == 35
 

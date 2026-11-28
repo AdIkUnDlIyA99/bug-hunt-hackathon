@@ -697,10 +697,10 @@ def list_teams(event_id: str, p: Principal = Depends(require_organizer)):
         rows = (
             s.execute(
                 text(
-                    "SELECT t.id, t.name, t.status, count(DISTINCT tm.user_id) AS member_count "
+                    "SELECT t.id, t.name, count(DISTINCT tm.user_id) AS member_count "
                     "FROM app.teams t LEFT JOIN app.team_members tm ON tm.team_id = t.id "
                     "WHERE t.event_id = CAST(:e AS uuid) "
-                    "GROUP BY t.id, t.name, t.status ORDER BY t.name"
+                    "GROUP BY t.id, t.name ORDER BY t.name"
                 ),
                 {"e": event_id},
             )
@@ -2406,6 +2406,12 @@ def system_health(p: Principal = Depends(require_organizer)):
         "checked_out": getattr(pool, "checkedout", lambda: None)(),
         "overflow": getattr(pool, "overflow", lambda: None)(),
     }
+    # REM-036: report EFFECTIVE values (runtime overlay AND env ceiling),
+    # plus the per-flag overlay detail, so the operator console cannot
+    # claim a capability is on when a kill switch or the boot ceiling
+    # has disabled it.
+    from .. import feature_flags
+
     return {
         "databases": {"app": probes["database_app"], "gt": probes["database_gt"]},
         "jobs": {r[0]: int(r[1]) for r in jobs},
@@ -2421,6 +2427,164 @@ def system_health(p: Principal = Depends(require_organizer)):
         "clock": probes.get("clock"),
         "profile": settings.profile,
         "environment": settings.environment,
-        "runner_enabled": settings.runner_enabled,
-        "ai_assessment_enabled": settings.ai_assessment_enabled,
+        "runner_enabled": feature_flags.is_enabled("flag_runner_enabled"),
+        "ai_assessment_enabled": feature_flags.is_enabled("flag_ai_assessment_enabled"),
+        "feature_flags": {f["name"]: f["effective_enabled"] for f in feature_flags.status()},
+    }
+
+
+# --- REM-036: runtime feature flags (DB overlay + audited flip) -----------------
+#
+# The fail-closed ceilings live in Settings (env); the audited runtime overlay
+# lives in the app.feature_flags table (backend/app/feature_flags.py owns the
+# catalog, cache and effective-value logic). Flipping is admin + step-up only,
+# writes an audit entry, and can only ever DISABLE a capability: enabling a
+# flag whose environment ceiling denies it is rejected (FEATURE_FLAG_INVALID),
+# so no flag can grant a permission that the boot configuration denies.
+
+
+class OpsFlagIn(BaseModel):
+    enabled: bool
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/admin/ops/flags/{name}")
+def set_feature_flag(name: str, body: OpsFlagIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
+    """REM-036: flip one runtime feature flag (admin + step-up, audited)."""
+    from .. import feature_flags
+
+    if name not in feature_flags.FLAG_CATALOG:
+        raise ApiError("FEATURE_FLAG_INVALID", details={"name": "Unknown feature flag."})
+    previous = feature_flags.is_enabled(name)
+    try:
+        feature_flags.set_flag(name, body.enabled, body.reason, p.id)
+    except PermissionError:
+        # Locked flag: the boot configuration denies this capability, so the
+        # runtime overlay may not grant it (fail-closed ceiling).
+        raise ApiError(
+            "FEATURE_FLAG_INVALID",
+            details={"name": f"Flag {name} is locked by the boot configuration and cannot be enabled at runtime."},
+        ) from None
+    with app_session() as s:
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="ops.flag_changed",
+            entity_type="feature_flag",
+            entity_id=name,
+            request_id=request.state.request_id,
+            details={"enabled": body.enabled, "previous": previous, "reason": body.reason},
+            event_scope="global",
+        )
+    return {"name": name, "enabled": body.enabled, "previous": previous}
+
+
+# --- REM-044: anti-collusion integrity scan (admin, step-up) --------------------
+
+
+@router.post("/admin/integrity/scan")
+def integrity_scan(request: Request, p: Principal = Depends(admin_step_up_verified)):
+    """REM-044: canned anti-collusion SQL checks over app tables.
+
+    Returns a report of three signals; each check is privacy-preserving (hashed
+    IPs, no report contents) and disclosed in docs/PRIVACY_NOTICE.md:
+      (a) same-IP logins across different teams (app.sessions.ip_hash),
+      (b) duplicate submission payload_hash across different teams,
+      (c) submissions from teams with more than one concurrent login session.
+    Where event data is unavailable (no ip_hash recorded), the check reports
+    "no data" rather than fabricating a result.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    with app_session() as s:
+        # (a) same hashed IP used by users of different teams in the last 7 days
+        cutoff = datetime.now(UTC) - timedelta(days=7)
+        same_ip = (
+            s.execute(
+                text(
+                    "SELECT se.ip_hash, count(DISTINCT tm.team_id) AS teams "
+                    "FROM app.sessions se JOIN app.team_members tm ON tm.user_id = se.user_id "
+                    "WHERE se.ip_hash IS NOT NULL AND se.created_at >= :cutoff "
+                    "GROUP BY se.ip_hash HAVING count(DISTINCT tm.team_id) > 1"
+                ),
+                {"cutoff": cutoff},
+            )
+            .mappings()
+            .all()
+        )
+        # (b) duplicate payload_hash across different teams (real check)
+        dup_hash = (
+            s.execute(
+                text(
+                    "SELECT payload_hash, count(DISTINCT team_id) AS teams, count(*) AS submissions "
+                    "FROM app.submissions WHERE team_id IS NOT NULL "
+                    "GROUP BY payload_hash HAVING count(DISTINCT team_id) > 1"
+                ),
+            )
+            .mappings()
+            .all()
+        )
+        # (c) submissions from teams with >1 concurrent (unrevoked) login session
+        multi_session = (
+            s.execute(
+                text(
+                    "SELECT s.team_id, count(*) AS submissions, "
+                    "(SELECT count(DISTINCT se.user_id) FROM app.sessions se "
+                    " JOIN app.team_members tm ON tm.user_id = se.user_id "
+                    " WHERE tm.team_id = s.team_id AND se.revoked_at IS NULL) AS concurrent_members "
+                    "FROM app.submissions s WHERE s.team_id IS NOT NULL GROUP BY s.team_id "
+                    "HAVING (SELECT count(DISTINCT se.user_id) FROM app.sessions se "
+                    " JOIN app.team_members tm ON tm.user_id = se.user_id "
+                    " WHERE tm.team_id = s.team_id AND se.revoked_at IS NULL) > 1"
+                ),
+            )
+            .mappings()
+            .all()
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="integrity.scan",
+            entity_type="report",
+            entity_id=None,
+            request_id=request.state.request_id,
+            details={
+                "same_ip_teams": len(same_ip),
+                "duplicate_payload_hashes": len(dup_hash),
+                "multi_session_teams": len(multi_session),
+            },
+            event_scope="global",
+        )
+    ip_rows = [{"ip_hash": r["ip_hash"], "teams": int(r["teams"])} for r in same_ip if r["ip_hash"] is not None]
+    return {
+        "checks": {
+            "same_ip_different_team": {
+                # The login-IP signal only exists where sessions recorded an
+                # ip_hash; with no rows at all the check reports "no data"
+                # instead of implying a clean result.
+                "status": "ok" if same_ip else "no data",
+                "matches": ip_rows,
+            },
+            "duplicate_payload_hash_across_teams": {
+                "status": "ok",
+                "matches": [
+                    {"payload_hash": r["payload_hash"], "teams": int(r["teams"]), "submissions": int(r["submissions"])}
+                    for r in dup_hash
+                ],
+            },
+            "submissions_with_concurrent_sessions": {
+                "status": "ok",
+                "matches": [
+                    {
+                        "team_id": str(r["team_id"]),
+                        "submissions": int(r["submissions"]),
+                        "concurrent_members": int(r["concurrent_members"]),
+                    }
+                    for r in multi_session
+                ],
+            },
+        },
+        "note": "Same-IP check relies on app.sessions.ip_hash where recorded; see docs/PRIVACY_NOTICE.md.",
     }

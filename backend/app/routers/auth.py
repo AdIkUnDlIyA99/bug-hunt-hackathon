@@ -25,7 +25,15 @@ from .. import security
 from ..audit import audit_write
 from ..config import settings
 from ..db import app_session, uuid7
-from ..deps import Principal, check_csrf, get_principal, rate_limit, require_admin, step_up_verified
+from ..deps import (
+    STEP_UP_WINDOW_S,
+    Principal,
+    check_csrf,
+    get_principal,
+    rate_limit,
+    require_admin,
+    step_up_verified,
+)
 from ..errors import ApiError
 
 router = APIRouter(tags=["auth"])
@@ -279,6 +287,12 @@ def refresh(request: Request, response: Response):
     raw = request.cookies.get(REFRESH_COOKIE)
     if not raw:
         raise ApiError("AUTH_SESSION_REVOKED")
+    # REM-078 / F-SEC-04: the refresh token must resolve to its OWN (user,
+    # session) pair. Rows in app.refresh_tokens carry both user_id and
+    # session_id; matching on the token hash alone would let a token replayed
+    # against a foreign session rotate that session's family. Any mismatch
+    # between the token row's user_id and the session's owner is treated as a
+    # reuse attack: 401 plus family revocation.
     th = security.token_hash(raw)
     with app_session() as s:
         row = (
@@ -294,6 +308,24 @@ def refresh(request: Request, response: Response):
             .first()
         )
         if row is None:
+            raise ApiError("AUTH_SESSION_REVOKED")
+        # REM-078: the token row's session must exist AND belong to the same
+        # user as the token itself. A refresh token presented against a session
+        # whose owner differs (rows never satisfy this in practice via FKs,
+        # but a tampered/cross-linked token must) revokes the chain and 401s.
+        owner = s.execute(
+            text("SELECT user_id FROM app.sessions WHERE id = CAST(:sid AS uuid)"),
+            {"sid": str(row["session_id"])},
+        ).first()
+        if owner is None or str(owner[0]) != str(row["user_id"]):
+            s.execute(
+                text(
+                    "UPDATE app.refresh_tokens SET status='revoked' "
+                    "WHERE session_id = CAST(:sid AS uuid) AND user_id = CAST(:u AS uuid)"
+                ),
+                {"sid": str(row["session_id"]), "u": str(row["user_id"])},
+            )
+            s.commit()  # persist the revocation before surfacing the failure
             raise ApiError("AUTH_SESSION_REVOKED")
         now = datetime.now(UTC)
         if row["rt_status"] == "revoked" or row["expires_at"] < now:
@@ -322,10 +354,14 @@ def refresh(request: Request, response: Response):
                     )
                     _set_refresh_cookie(response, successor)
                     return {"access_token": token, "expires_at": exp.isoformat(), "server_time": now.isoformat()}
-            # reuse outside the grace window: revoke the family
+            # reuse outside the grace window: revoke the family (REM-078: scoped
+            # to the token row's own (session, user) pair)
             s.execute(
-                text("UPDATE app.refresh_tokens SET status='revoked' WHERE session_id = CAST(:sid AS uuid)"),
-                {"sid": str(row["session_id"])},
+                text(
+                    "UPDATE app.refresh_tokens SET status='revoked' "
+                    "WHERE session_id = CAST(:sid AS uuid) AND user_id = CAST(:u AS uuid)"
+                ),
+                {"sid": str(row["session_id"]), "u": str(row["user_id"])},
             )
             s.execute(
                 text("UPDATE app.sessions SET revoked_at = :now WHERE id = CAST(:sid AS uuid)"),
@@ -386,9 +422,15 @@ def refresh(request: Request, response: Response):
 @router.post("/auth/logout")
 def logout(request: Request, p: Principal = Depends(get_principal), response: Response = None):
     with app_session() as s:
+        # REM-078: revocation is scoped to the caller's OWN (session, user)
+        # pair; session_id comes from the signed access token, and the user_id
+        # predicate guarantees a cross-linked row can never be revoked by it.
         s.execute(
-            text("UPDATE app.refresh_tokens SET status='revoked' WHERE session_id = CAST(:sid AS uuid)"),
-            {"sid": p.session_id},
+            text(
+                "UPDATE app.refresh_tokens SET status='revoked' "
+                "WHERE session_id = CAST(:sid AS uuid) AND user_id = CAST(:u AS uuid)"
+            ),
+            {"sid": p.session_id, "u": p.id},
         )
         s.execute(
             text("UPDATE app.sessions SET revoked_at = now() WHERE id = CAST(:sid AS uuid)"), {"sid": p.session_id}
@@ -446,7 +488,17 @@ def step_up(body: StepUpIn, request: Request, p: Principal = Depends(get_princip
             entity_id=p.id,
             request_id=request.state.request_id,
         )
-    return {"ok": True, "valid_until": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    # REM-003: the step-up grant is SESSION-BOUND and short-lived: step_up_at is
+    # written to this session row only, and every step-up-gated route re-verifies
+    # freshness server-side (deps.step_up_verified, <= STEP_UP_WINDOW_S). The
+    # expiry is also surfaced to the client; the server-side session row remains
+    # the single source of truth.
+    expires_at = datetime.now(UTC) + timedelta(seconds=STEP_UP_WINDOW_S)
+    return {
+        "ok": True,
+        "valid_until": expires_at.isoformat(),
+        "step_up_expires_at": expires_at.isoformat(),
+    }
 
 
 # Self-service password-reset routes are disabled; only admin password reset is supported.

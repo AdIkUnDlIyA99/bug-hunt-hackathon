@@ -109,7 +109,7 @@ def create_submission(
         member = (
             s.execute(
                 text(
-                    "SELECT tm.team_id, t.event_id, t.status AS team_status, e.tenant_id, e.status AS event_status "
+                    "SELECT tm.team_id, t.event_id, e.tenant_id, e.status AS event_status "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.events e ON e.id = t.event_id WHERE tm.user_id = CAST(:u AS uuid) LIMIT 1"
                 ),
@@ -120,8 +120,6 @@ def create_submission(
         )
         if member is None:
             raise ApiError("AUTH_FORBIDDEN", message="You are not assigned to a team for this event.")
-        if member["team_status"] != "active":
-            raise ApiError("AUTH_FORBIDDEN", message="This team cannot submit.")
 
         # --- idempotency reservation (unique (author_id, idempotency_key)) -----
         existing = (
@@ -477,6 +475,11 @@ class DisputeIn(BaseModel):
 @router.post("/submissions/{submission_id}/dispute", status_code=201)
 def create_dispute(submission_id: str, body: DisputeIn, request: Request, p: Principal = Depends(get_principal)):
     require_role("participant")(p)
+    # REM-036: operator kill switch for the dispute intake (fail closed).
+    from ..feature_flags import is_enabled as flag_enabled
+
+    if not flag_enabled("flag_disputes_enabled"):
+        raise ApiError("DISPUTES_DISABLED")
     with app_session() as s:
         # REM-001: tenant-scoped lookup, then ownership below (404, not 403)
         r = require_submission_in_tenant(s, submission_id, p.tenant_id)

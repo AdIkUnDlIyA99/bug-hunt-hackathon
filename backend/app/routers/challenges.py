@@ -51,16 +51,19 @@ def _require_released_stage(s, p: Principal) -> dict:
         raise ApiError("NOT_FOUND", message="No stage configured.")
     now = db_now(s)
     starts_at = stage["starts_at"]
-    if stage["status"] == "armed" and (starts_at is None or now < starts_at):
-        # Armed but not started yet — the content key is not available until
-        # T0; report it as 425 so the client can retry at the announced start.
+    if stage["status"] == "armed":
+        # REM-014: an armed stage has not started, whatever the announced
+        # starts_at says; the content key is not available until T0. Report
+        # 425 so the client can retry at the announced start.
         raise ApiError("KEY_NOT_AVAILABLE")
     if stage["status"] != "active":
         raise ApiError("ROUND_NOT_ACTIVE", message="Challenge materials are not released yet.")
-    if starts_at is None or now < starts_at:
+    if starts_at is not None and now < starts_at:
         # Active on paper but the DB clock has not reached starts_at (e.g. a
         # scheduled start that has not fired): the content key is not yet
-        # available either.
+        # available either. A NULL starts_at means the stage starts when it
+        # became active (no scheduled T0), so an active stage with no
+        # starts_at serves content.
         raise ApiError("KEY_NOT_AVAILABLE")
     return stage
 

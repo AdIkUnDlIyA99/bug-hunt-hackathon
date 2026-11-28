@@ -202,6 +202,7 @@ def test_admin_can_trigger_auto_submit_scan(client):
     org = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
     oc = TestClient(client.app)
     oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    oc.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
     r = oc.post("/v1/admin/jobs/auto-submit")
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True

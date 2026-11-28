@@ -100,7 +100,7 @@ def require_team_in_tenant(session: Session, team_id: str | None, tenant_id: str
     row = (
         session.execute(
             text(
-                "SELECT t.id, t.event_id, t.name, t.join_code, t.status, t.seat_label "
+                "SELECT t.id, t.event_id, t.name, t.join_code, t.seat_label "
                 "FROM app.teams t JOIN app.events e ON e.id = t.event_id "
                 "WHERE t.id = CAST(:tid2 AS uuid) AND e.tenant_id = CAST(:tid AS uuid)"
             ),
@@ -147,7 +147,7 @@ def require_submission_in_tenant(session: Session, submission_id: str | None, te
             text(
                 "SELECT id, tenant_id, event_id, stage_id, challenge_version_id, team_id, "
                 "author_id, kind, idempotency_key, payload, payload_hash, status, "
-                "receipt_code, file_path, line_start, line_end, category, flag_code, "
+                "receipt_code, title, file_path, line_start, line_end, category, flag_code, "
                 "received_at, feedback_released, matched_bug_code, points_visible "
                 "FROM app.submissions WHERE id = CAST(:sid AS uuid) AND tenant_id = CAST(:tid AS uuid)"
             ),

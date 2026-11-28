@@ -8,6 +8,7 @@ import type {
   AuditVerifyResult,
   Dispute,
   ExportFile,
+  FeatureFlag,
   LiveOps,
   ReadinessItem,
   SystemHealth,
@@ -25,7 +26,7 @@ import {
   StatusChip,
   KVRow,
 } from '../../ui/components'
-import { adminErrorText, downloadCsv } from '../../components/StepUp'
+import { adminErrorText, downloadCsv, StepUpPanel, useStepUpWindow } from '../../components/StepUp'
 
 /* event lifecycle transitions as implemented by the backend */
 const EVENT_TRANSITIONS: Record<string, string[]> = {
@@ -767,8 +768,130 @@ function SystemHealthSection() {
       </div>
       <p className="muted small" style={{ marginTop: 10 }}>
         Code execution is disabled in this deployment (ADR-010); reports are scored by reviewers and organizer-run
-        tests. The runner switch reflects the deployment configuration, not a live toggle.
+        tests. The runner line shows the EFFECTIVE state: the deployment ceiling AND the runtime kill switch below.
       </p>
+    </Panel>
+  )
+}
+
+/* ---------------- reviewer workload (REM-027) ---------------- */
+
+function ReviewerWorkloadSection() {
+  // GET /v1/review/queue (require_staff) already returns a filter-matched
+  // `total`; that count is the reviewer workload summary. Per-status detail
+  // would need status-filtered calls, so this card stays at one fetch.
+  const openQ = useQuery({
+    queryKey: ['admin-review-workload'],
+    queryFn: () => api<{ total: number }>('/v1/review/queue?limit=1'),
+    refetchInterval: 15_000,
+  })
+  if (openQ.isLoading) return <LoadingShell label="Loading reviewer workload" />
+  if (openQ.isError) return <ErrorBanner error={openQ.error} onRetry={() => void openQ.refetch()} />
+  const total = openQ.data?.total ?? 0
+  return (
+    <Panel exhibit="EX-10" title="Reviewer workload">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="panel-2" style={{ padding: 12 }}>
+          <span className="overline" style={{ display: 'block' }}>Actionable review items</span>
+          <span className="mono" style={{ fontSize: 22, color: total > 10 ? 'var(--warn)' : 'var(--paper)' }}>{total}</span>
+          <div className="muted small">open or claimed</div>
+        </div>
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>
+        Counts actionable review items (open or claimed) from the reviewer queue; the review tools live under the
+        reviewer console. Refreshes every 15 seconds.
+      </p>
+    </Panel>
+  )
+}
+
+/* ---------------- operator kill switches (REM-036) ---------------- */
+
+function OperatorKillSwitchesSection() {
+  const queryClient = useQueryClient()
+  const [stepUpUntil, setStepUpUntil] = useState<number | null>(null)
+  const { nowMs } = useStepUpWindow(stepUpUntil)
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const q = useQuery({
+    queryKey: ['admin-ops-flags'],
+    queryFn: () => api<{ flags: FeatureFlag[] }>('/v1/ops/flags'),
+    refetchInterval: 15_000,
+  })
+
+  async function flip(name: string, enabled: boolean) {
+    if (!reason.trim()) {
+      setError('A reason is required for every flag change (it is written to the audit trail).')
+      return
+    }
+    setBusy(name)
+    setError(null)
+    try {
+      await api(`/v1/admin/ops/flags/${name}`, { method: 'POST', body: { enabled, reason: reason.trim() } })
+      await queryClient.invalidateQueries({ queryKey: ['admin-ops-flags'] })
+      await queryClient.invalidateQueries({ queryKey: ['admin-health'] })
+      setReason('')
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.code === 'ADMIN_STEP_UP_REQUIRED') setStepUpUntil(null)
+      setError(adminErrorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <Panel exhibit="EX-11" title="Operator kill switches">
+      <StepUpPanel stepUpUntil={stepUpUntil} onStepUp={setStepUpUntil} nowMs={nowMs} note="Flag changes require a fresh password confirmation, valid for 5 minutes." />
+      {q.isLoading && <LoadingShell label="Loading feature flags" />}
+      {q.isError && <ErrorBanner error={q.error} onRetry={() => void q.refetch()} />}
+      {q.data && (
+        <>
+          <div className="ruled">
+            {q.data.flags.map((f) => (
+              <KVRow
+                key={f.name}
+                k={f.name.replaceAll('flag_', '').replaceAll('_', ' ')}
+                v={
+                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Chip tone={f.effective_enabled ? 'ok' : 'warn'}>{f.effective_enabled ? 'on' : 'off'}</Chip>
+                    {!f.ceiling_enabled && <Chip tone="muted" title="The environment ceiling denies this capability; it cannot be enabled at runtime">locked by config</Chip>}
+                    {f.overlay_enabled === false && <Chip tone="warn" title={f.reason ?? undefined}>runtime off</Chip>}
+                    <ConfirmButton
+                      label={busy === f.name ? 'Working' : f.effective_enabled ? 'Disable' : 'Enable'}
+                      onConfirm={() => void flip(f.name, !f.effective_enabled)}
+                      disabled={busy !== null || (!f.effective_enabled && !f.ceiling_enabled)}
+                      title={!f.effective_enabled && !f.ceiling_enabled ? 'The boot configuration denies this capability; a runtime flip cannot enable it' : 'Requires a reason and identity confirmation'}
+                    />
+                  </span>
+                }
+                mono={false}
+              />
+            ))}
+          </div>
+          <div className="field" style={{ marginTop: 12 }}>
+            <label className="field-label" htmlFor="flag-reason">Reason for the next change (required, audited)</label>
+            <input
+              id="flag-reason"
+              className="input"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              placeholder="e.g. incident I-12: pausing intake while the queue drains"
+            />
+          </div>
+          {error && (
+            <div className="field-error" role="alert" style={{ marginTop: 8 }}>
+              {error}
+            </div>
+          )}
+          <p className="muted small" style={{ marginTop: 10 }}>
+            Runtime switches can only disable a capability (submissions, disputes, auto-submit, hidden tests, the
+            runner, AI assessment); the environment ceiling in the deployment configuration stays the fail-closed
+            limit. Every change is written to the audit trail and reaches the worker on its next cycle.
+          </p>
+        </>
+      )}
     </Panel>
   )
 }
@@ -837,6 +960,8 @@ export default function AdminDashboard() {
       <AuditSection />
       <DisputesSection />
       <SystemHealthSection />
+      <ReviewerWorkloadSection />
+      <OperatorKillSwitchesSection />
     </div>
   )
 }

@@ -82,6 +82,23 @@ class Settings(BaseSettings):
     ai_assessment_enabled: bool = False  # DEC-13 / master prompt: off until an approved provider is verified
     telemetry_enabled: bool = False
 
+    # --- REM-043: optional hidden-test runner executable --------------------
+    # Path to a documented external runner script that executes hidden GT test
+    # cases against a team's locked repository. Empty (default) keeps the
+    # manual two-person protocol; when set, POST /v1/levels/{n}/tests/run
+    # invokes it with a wall-clock timeout. The script must implement the
+    # documented CLI contract (stdin: level, team, challenge_version; stdout:
+    # JSON {"tests_passed": int, "tests_total": int}).
+    hidden_test_runner_path: str = ""
+    hidden_test_runner_timeout_s: int = 60
+
+    # REM-036: runtime kill switches live in the app.feature_flags table
+    # (backend/app/feature_flags.py), NOT here. The Settings above
+    # (runner_enabled, ai_assessment_enabled, telemetry_enabled) act as the
+    # fail-closed environment ceiling for their runtime flag counterparts;
+    # functional flows (submissions, disputes, auto-submit, hidden tests)
+    # boot enabled and can only be disabled at runtime.
+
     # --- observability -------------------------------------------------------
     log_level: str = "INFO"
     frontend_origin: str = "http://localhost:5173"  # exact CORS allow-list entry; comma-separated for more

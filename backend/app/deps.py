@@ -166,13 +166,24 @@ def require_rules_accepted(p: Principal) -> None:
         raise ApiError("RULES_NOT_ACCEPTED")
 
 
+# REM-003: session-bound step-up validity window. The proof time is stored
+# server-side on the session row (app.sessions.step_up_at) by
+# /v1/auth/step-up; step_up_verified re-reads it on EVERY step-up-gated
+# route and rejects anything older than this window, so a step-up grant can
+# never outlive the session it was granted on (and cannot be replayed from
+# another session). Shared by deps.step_up_verified and the /auth/step-up
+# response so the client clock can never widen the server-side window.
+STEP_UP_WINDOW_S = 300
+
+
 def step_up_verified(request: Request, p: Principal = Depends(get_principal)) -> Principal:
     """ADMIN_STEP_UP_REQUIRED: sensitive routes require recent step-up (AUTH-09).
 
     In v1 without MFA infrastructure, step-up is implemented as a re-entered
-    password check within the last 5 minutes recorded server-side in the
-    session row (see /v1/auth/step-up). Cloudflare Access + WebAuthn are the
-    documented production path (ADR-008 / SECURITY_ARCHITECTURE.md).
+    password check recorded server-side in the session row (see
+    /v1/auth/step-up) and re-verified here on every gated route within
+    STEP_UP_WINDOW_S. Cloudflare Access + WebAuthn are the documented
+    production path (ADR-008 / SECURITY_ARCHITECTURE.md).
     """
     if p.role not in ("organizer", "admin"):
         raise ApiError("AUTH_FORBIDDEN")
@@ -185,7 +196,7 @@ def step_up_verified(request: Request, p: Principal = Depends(get_principal)) ->
         ).first()
         step_up_at = row[0] if row else None
     now = datetime.now(UTC)
-    if step_up_at is None or step_up_at < now - timedelta(minutes=5):
+    if step_up_at is None or step_up_at < now - timedelta(seconds=STEP_UP_WINDOW_S):
         raise ApiError("ADMIN_STEP_UP_REQUIRED")
     return p
 

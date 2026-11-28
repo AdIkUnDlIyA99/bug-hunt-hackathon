@@ -61,6 +61,12 @@ CATALOG: dict[str, tuple[int, str]] = {
     "RESCORE_NOT_AVAILABLE": (409, "Rescore is not available for this submission."),
     # --- REM-017 audit chain ---
     "AUDIT_CHAIN_BROKEN": (409, "Audit chain verification failed."),
+    # --- REM-043 hidden functional tests ---
+    "HIDDEN_TESTS_UNAVAILABLE": (501, "Hidden functional tests are not available: the runner is not configured."),
+    # --- REM-036 runtime feature flags (operator kill switches) ---
+    "FEATURE_FLAG_INVALID": (422, "Unknown or locked feature flag."),
+    "SUBMISSIONS_DISABLED": (503, "Submissions are temporarily disabled by the operators."),
+    "DISPUTES_DISABLED": (503, "Disputes are temporarily disabled by the operators."),
 }
 
 

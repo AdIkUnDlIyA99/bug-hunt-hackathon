@@ -68,6 +68,7 @@ def test_committed_key_replays_original_receipt_after_deadline(client):
 
     oc = TestClient(client.app)
     oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    oc.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
     oc.post(
         f"/v1/admin/stages/{stage_id}/control", json={"action": "end", "reason": "deadline test"}
     ).raise_for_status()
