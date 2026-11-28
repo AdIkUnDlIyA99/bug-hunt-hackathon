@@ -346,10 +346,7 @@ def test_legacy_feedback_flag_does_not_bypass_publication_marker(client):
         # Recreate the unsafe pre-migration state: the old boolean is true,
         # but the new publication marker is NULL because the barrier never ran.
         s.execute(
-            text(
-                "UPDATE app.stages SET status='released', results_published_at=NULL "
-                "WHERE id = CAST(:stage AS uuid)"
-            ),
+            text("UPDATE app.stages SET status='released', results_published_at=NULL WHERE id = CAST(:stage AS uuid)"),
             {"stage": stage_id},
         )
         s.execute(
