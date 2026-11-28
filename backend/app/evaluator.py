@@ -582,10 +582,7 @@ def release_feedback(payload: dict) -> None:
                     continue
                 with gt_session() as gts:
                     bug = gts.execute(
-                        text(
-                            "SELECT points FROM gt.gt_bugs WHERE code = :c "
-                            "AND challenge_version_id = CAST(:v AS uuid)"
-                        ),
+                        text("SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"),
                         {"c": unit_id, "v": str(row["challenge_version_id"])},
                     ).first()
                 bug_points = float(bug[0]) if bug else 0.0

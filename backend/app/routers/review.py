@@ -304,4 +304,3 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             event_scope="review",
         )
     return {"ok": True, "decision": body.decision}
-
