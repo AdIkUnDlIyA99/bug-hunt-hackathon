@@ -643,10 +643,13 @@ def test_leaderboard_refresh_finalizes_release_before_taking_snapshot(evaluation
     evaluator.refresh_leaderboard({"stage_id": evaluation_case["stage_id"], "visibility": "public"})
     assert _submission_row(accepted)["feedback_released"] is False
     with app_session() as session:
-        assert session.execute(
-            text("SELECT count(*) FROM app.leaderboard_snapshots WHERE stage_id = CAST(:stage AS uuid)"),
-            {"stage": evaluation_case["stage_id"]},
-        ).scalar_one() == 0
+        assert (
+            session.execute(
+                text("SELECT count(*) FROM app.leaderboard_snapshots WHERE stage_id = CAST(:stage AS uuid)"),
+                {"stage": evaluation_case["stage_id"]},
+            ).scalar_one()
+            == 0
+        )
 
     evaluator.release_feedback({"stage_id": evaluation_case["stage_id"], "publish": True})
     evaluator.refresh_leaderboard({"stage_id": evaluation_case["stage_id"], "visibility": "public"})

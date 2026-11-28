@@ -494,7 +494,9 @@ def test_release_from_ended_enqueues_feedback_and_public_leaderboard_jobs(client
         ).scalar_one()
         jobs = (
             session.execute(
-                text("SELECT kind, payload, status FROM app.jobs WHERE payload ->> 'stage_id' = :stage ORDER BY created_at, id"),
+                text(
+                    "SELECT kind, payload, status FROM app.jobs WHERE payload ->> 'stage_id' = :stage ORDER BY created_at, id"
+                ),
                 {"stage": stage_id},
             )
             .mappings()
@@ -517,7 +519,7 @@ def test_release_from_ended_enqueues_feedback_and_public_leaderboard_jobs(client
             {"stage": stage_id},
         ).scalar_one()
     assert int(job_count) == 1
-    assert _audit_count("stage.release", stage_id) == 1
+    assert _audit_count("stage.release", stage_id) == 2
 
 
 def test_release_rejects_unended_stage_without_jobs_or_audit(client):

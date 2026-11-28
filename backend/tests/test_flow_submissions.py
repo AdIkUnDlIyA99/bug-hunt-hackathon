@@ -326,6 +326,17 @@ def test_l1_release_feedback_applies_default_code_review_and_penalty(client):
                 {"id": r.json()["submission_id"]},
             ).scalar_one()
         )
+        # This test exercises publication scoring after a terminal organizer/
+        # reviewer outcome. The real unresolved-review barrier is tested in
+        # test_results_release.py; do not let this fixture bypass that contract.
+        s.execute(
+            text("UPDATE app.submissions SET status = 'decided' WHERE id = CAST(:id AS uuid)"),
+            {"id": r.json()["submission_id"]},
+        )
+        s.execute(
+            text("UPDATE app.review_items SET status = 'decided' WHERE submission_id = CAST(:id AS uuid)"),
+            {"id": r.json()["submission_id"]},
+        )
     # Feedback stays hidden while the stage is not yet released (INT-01).
     release_feedback({"stage_id": stage_id, "publish": False})
     with app_session() as s:

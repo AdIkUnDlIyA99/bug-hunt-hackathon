@@ -43,7 +43,9 @@ def _prepare_level(case: dict, level_no: int, *, lock: bool, draft: dict | None 
             .one()
         )
         session.execute(
-            text("UPDATE app.stages SET status = 'active', results_published_at = NULL WHERE id = CAST(:stage AS uuid)"),
+            text(
+                "UPDATE app.stages SET status = 'active', results_published_at = NULL WHERE id = CAST(:stage AS uuid)"
+            ),
             {"stage": str(stage["id"])},
         )
         session.execute(
