@@ -328,7 +328,7 @@ def test_legacy_feedback_flag_does_not_bypass_publication_marker(client):
                 "kind, idempotency_key, payload, payload_hash, status, receipt_code, title, received_at) "
                 "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), "
                 "CAST(:stage AS uuid), CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), "
-                "'bug_report', :key, '{}'::jsonb, :hash, 'matched_auto', :receipt, 'Legacy release fixture', now())"
+                "'bug_report', :key, '{}'::jsonb, :hash, 'rejected_auto', :receipt, 'Legacy release fixture', now())"
             ),
             {
                 "id": submission_id,
