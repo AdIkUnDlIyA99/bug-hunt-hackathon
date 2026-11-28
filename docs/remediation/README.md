@@ -5,7 +5,7 @@
 **PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62)  
 **Branch:** `remediation/2026-11-28-p0-p1`  
 **Merge base before synchronization:** `31720a807a5a2e1513d677673fe731b8a23c5cf6`  
-**Main synchronized from:** `ea1c018db911f57b3835ece3e5e266c80bd8daf0`  
+**Main synchronized from:** `bf34173a499e077a1bac3fd4e44c001ef8dd034d`  
 **Planning baseline:** `31720a807a5a2e1513d677673fe731b8a23c5cf6` (historical)
 
 ## 1. Evidence and inventory
@@ -92,7 +92,7 @@ score-affecting result.
 
 ### 3.3 Atomic participant visibility
 
-Migration `0009_stage_results_publication.sql` adds nullable
+Migration `0010_stage_results_publication.sql` adds nullable
 `app.stages.results_published_at`. No unsafe automatic backfill is performed
 for legacy released stages. Such rows remain hidden until an organizer safely
 re-runs the explicit release path.
@@ -139,22 +139,23 @@ results remain unpublished.
 
 ## 4. Merge reconciliation and migration safety
 
-PR #62 was synchronized against main twice. The second synchronization includes main's subsequent GT-model, seed, public-state test, admin-UI, documentation, and CI-sharding/coverage-aggregation updates. The latest main sync point is `ea1c018db911f57b3835ece3e5e266c80bd8daf0`. The merge review uses the shared ancestor
+PR #62 was synchronized against main twice. The second synchronization includes main's subsequent GT-model, seed, public-state test, admin-UI, documentation, and CI-sharding/coverage-aggregation updates. The latest main sync point is `bf34173a499e077a1bac3fd4e44c001ef8dd034d`. The merge review uses the shared ancestor
 `31720a807a5a2e1513d677673fe731b8a23c5cf6` and synchronizes from
-`ea1c018db911f57b3835ece3e5e266c80bd8daf0`.
+`bf34173a499e077a1bac3fd4e44c001ef8dd034d`.
 
 Conflict resolution policy:
 1. Preserve current main-branch account and sign-in implementation.
 2. Preserve current main migrations `0006_remove_legacy_account_tokens.sql`,
-   `0007_remove_account_status.sql` and `0008_drop_team_status.sql`.
+   `0007_remove_account_status.sql`, `0008_drop_team_status.sql`, and
+   `0009_scoring_pipeline.sql`.
 3. Do not replay the stale branch copies of those account migrations.
 4. Preserve current main's stronger stage creation, test-result input validation,
    Decimal score validation, multi-award-unit scoring and GT flag-row identity.
 5. Layer the publication barrier and second-review behavior on those current
    implementations.
 6. Preserve the current main CI workflow: six PostgreSQL-backed backend test shards plus a combined coverage gate; retain the corresponding current main CI/CD pipeline documentation.
-7. Keep the publication schema change additive and name it
-   `0009_stage_results_publication.sql`.
+7. Preserve main's `0009_scoring_pipeline.sql`; add the publication schema change as
+   `0010_stage_results_publication.sql`.
 8. Keep the branch as a normal two-parent merge descendant. No force-push and
    no merge of the PR into main is performed by this remediation step.
 
@@ -169,7 +170,7 @@ legacy password-reset token flows are not reintroduced.
 | Workstream | Status | Evidence / next gate |
 |---|---|---|
 | WP0 source inventory | Partial | 389 historical records preserved; companion canonical active-issues register remains unavailable. |
-| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0009, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
+| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0010, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
 | Independent second review | Implemented; merged-head verification pending | Independent review task and first-reviewer exclusion test. |
 | Main scoring and flag correctness | Preserved | Main-branch award-unit model, unique GT flag identity and concurrency/redelivery tests retained. |
 | REM-001 tenant/event scope | Open blocker | Requires cross-route authorization work. |
@@ -218,3 +219,8 @@ A finding is closed only when:
 4. CI passes for the exact commit;
 5. staging evidence proves runtime, security and operational behavior where
    the finding crosses process, network, deployment or data boundaries.
+
+
+## CI failure analysis (run #122, pre-fix head `6f76c726`)
+
+The PR CI run passed backend E2E (46 checks), frontend quality, docs/source hygiene and secret scanning. Backend quality failed only on Ruff formatting in `backend/app/evaluator.py`. Backend test failures were stale contract expectations: participant fixtures omitted the stage publication marker and expected the old leaderboard denial message; review tests expected a scoring job immediately after `needs_second_review`; organizer release tests did not perform required step-up and expected the old eager leaderboard enqueue; functional-test and auto-submit fixtures used draft stages instead of active. The PR-specific `test_results_release.py` and `test_review_second_review.py` were also missing from the CI matrix and are now added to the appropriate shards. Run #122 remains a failed historical run and is not evidence that these fixes pass.

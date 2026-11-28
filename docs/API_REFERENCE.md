@@ -88,9 +88,9 @@ Response: `{submission_id, receipt_code, received_at, status:"received", replay,
 
 | Method, path | Role | Notes |
 | --- | --- | --- |
-| GET `/v1/submissions` | participant | Own last 200. Before release every live status collapses to `received` (INT-01); after `feedback_released` the row includes `status`, `matched_bug_code`, `points_visible`. `flag_code` is echoed only for ctf_flag rows |
-| GET `/v1/submissions/{submission_id}` | participant | Ownership-scoped; another participant's id returns 404 `NOT_FOUND`, never 403 (SEC-02, IDOR). Full payload included; `matched_bug_code`/`points` only when released |
-| POST `/v1/submissions/{submission_id}/dispute` | participant | 201 `{ok}`; own submission only, only after release (`feedback_released`), statement 10..1000 chars; sets status `disputed` |
+| GET `/v1/submissions` | participant | Own last 200. Before publication every evaluator state collapses to `received`; verdict fields are returned only when the stage is released/final, `results_published_at` is non-null, and the submission `feedback_released` flag is true. `flag_code` is echoed only for ctf_flag rows |
+| GET `/v1/submissions/{submission_id}` | participant | Ownership-scoped; another participant's id returns 404 `NOT_FOUND`, never 403 (SEC-02, IDOR). Full payload included; `matched_bug_code`/`points` only after the stage publication marker commits and the per-submission feedback flag is true |
+| POST `/v1/submissions/{submission_id}/dispute` | participant | 201 `{ok}`; own submission only, after stage status is released/final, `results_published_at` is non-null and `feedback_released` is true; statement 10..1000 chars; sets status `disputed` |
 | GET `/v1/drafts/{challenge_id}` | participant | `{payload, version, updated_at}` or empty defaults |
 | PUT `/v1/drafts/{challenge_id}` | participant | Body `{payload, version?}`; version mismatch -> 412 `DRAFT_VERSION_CONFLICT`; returns the new version |
 
@@ -98,8 +98,8 @@ Response: `{submission_id, receipt_code, received_at, status:"received", replay,
 
 | Method, path | Role | Notes |
 | --- | --- | --- |
-| GET `/v1/leaderboard/{stage_id}` | any authenticated | Stage config `leaderboard_mode` governs: `hidden` blocks participants until stage released/final; `frozen` serves only snapshots older than `leaderboard_delay_s` (default 600); `live` serves the latest snapshot. Returns `{visible:false,...}` or `{visible, version, snapshot, generated_at}`; `{visible:true, snapshot:null}` when nothing published yet |
-| GET `/v1/results/{stage_id}` | participant | `{released:false,...}` until any stage submission has `feedback_released`. Then: team-scoped ledger breakdown `{released, total, by_component, penalties, entries[{component, kind, points, reason_code, title, receipt_code, matched_bug_code, received_at}]}` |
+| GET `/v1/leaderboard/{stage_id}` | any authenticated | A participant must belong to the exact event and tenant. Before publication (released/final plus non-null `results_published_at`) the response is hidden regardless of leaderboard mode. After publication, `hidden` becomes visible, `frozen` applies `leaderboard_delay_s` (default 600), and `live` serves the newest post-publication snapshot |
+| GET `/v1/results/{stage_id}` | participant | `{released:false,...}` until stage status is released/final and `results_published_at` is non-null, with participant membership scoped to the exact event and tenant. Then: team-scoped ledger breakdown `{released, total, by_component, penalties, entries[{component, kind, points, reason_code, title, receipt_code, matched_bug_code, received_at}]}` |
 | GET `/v1/announcements` | any authenticated | `?limit<=100`, newest first: `[{id, severity, audience, body, author, created_at}]` |
 
 ## 7. Reviewer
@@ -124,7 +124,7 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 | GET `/v1/admin/events` | organizer | List with status, window, rules/config versions |
 | POST `/v1/admin/events/{id}/stages` | organizer | Body `{name, kind="main", grace_seconds=3, config?}`; merges `DEFAULT_STAGE_CONFIG`, computes the stage `rule_set_hash` -> 201 `{stage_id, rule_set_hash}` |
 | POST `/v1/admin/stages/{id}/control` | organizer | `{action: seal|arm|start|pause|resume|extend|end, reason, seconds?}`. Reason required (422). `extend` 1..3600 s. See state machine notes in SYSTEM_ARCHITECTURE.md Section 5.2 for the resume caveat |
-| POST `/v1/admin/stages/{id}/release` | organizer | `{action: evaluate|release, reason}`; evaluate: ended->evaluating + `release_feedback` job; release: ->released + `release_feedback` + `refresh_leaderboard(public)` |
+| POST `/v1/admin/stages/{id}/release` | organizer | `{action: evaluate|release, reason}`; Evaluate moves ended->evaluating only. Release requires step-up, checks queued/running/dead scoring jobs, unresolved submissions and required open reviews, then queues `release_feedback` with `publish=true`. The worker repeats the barrier under the stage lock, applies defaults/penalties and commits `feedback_released` plus `results_published_at`, then enqueues the public snapshot |
 | POST `/v1/admin/events/{id}/teams` | admin + step-up | `{name}` -> 201 `{team_id, join_code}`; event-row lock serializes capacity checks and enforces `max_teams` |
 | GET `/v1/admin/events/{id}/teams` | organizer | Event-scoped teams and member counts; join codes are never returned |
 | POST `/v1/admin/events/{id}/participants` | admin + step-up | `{email, name, team_id}` -> 201 `{participant_id, email, team_id, password_setup_required}`. Creates a participant account without a password, or assigns an existing passworded participant account to this event team. No invite or activation token is issued. Enforces the per-team member cap (config `max_team_members` = 6) -> 409 `TEAM_FULL` |
@@ -191,7 +191,7 @@ admin boundary.
 | GET `/v1/progress` | participant | Pointer, per-level statuses, teammates, repo choice, live gates |
 | GET `/v1/team` | auth | Team, members with lead badge, per-level statuses, locked option |
 | POST `/v1/team/repo-lock` | participant (lead only) | `{option, confirm:true}` + `Idempotency-Key`; 403 non-lead, 409 `REPO_ALREADY_LOCKED` on conflicting choice, idempotent replay |
-| GET `/v1/team/score` | auth | Cumulative `points` plus per-level `points`, evaluation `score`, `max_points`, and `evaluation_status` (`not_submitted`, `evaluating`, `complete`). Points include every ledger entry; level score excludes `ctf_bonus`. Legacy `total` remains an alias for points, and `released_total` keeps its existing release-gated meaning |
+| GET `/v1/team/score` | auth | Cumulative `points` plus per-level `points`, evaluation `score`, `max_points`, and `evaluation_status` (`not_released`, `not_submitted`, `evaluating`, `complete`). Points include every ledger entry; level score excludes `ctf_bonus`. Legacy `total` remains an alias for points, and `released_total` keeps its existing release-gated meaning |
 | GET `/v1/repo/tree`, GET `/v1/repo/files/{path}` | participant | Read-only delivery of the team's locked option only; path traversal rejected; levels above the pointer are 409 |
 | POST `/v1/uploads` | participant | `.zip/.diff/.patch` staging for the current level; central-directory-only ZIP inspection (no extraction in the API process): absolute paths, `..`, duplicate names, symlink/device entries, entry-count and decompression caps rejected |
 | POST `/v1/runs`, GET `/v1/runs/{id}` | participant | Runner disabled (ADR-010): 503 `RUNNER_UNAVAILABLE`; saving and submission continue |
@@ -215,4 +215,9 @@ same append-only ledger. The v1 `/v1/submissions` surface is unchanged and
 the single-stage endpoints ignore `kind='level'` stages explicitly.
 
 
-The publication marker is added by `0009_stage_results_publication.sql`. Do not backfill legacy released stages from `feedback_released`; the prior release path could expose incomplete results. Participants remain hidden until an explicit release succeeds and the worker commits `results_published_at`.
+The publication marker is added by `0010_stage_results_publication.sql`. Do not backfill legacy released stages from `feedback_released`; the prior release path could expose incomplete results. Participants remain hidden until an explicit release succeeds and the worker commits `results_published_at`.
+
+
+## Result publication semantics
+
+Stage status `released` alone does not expose results. The additive `0010_stage_results_publication.sql` migration adds the nullable `results_published_at` completion marker; it is not backfilled for legacy rows. Evaluate and Release are separate step-up-protected organizer operations. Evaluate starts evaluation only. Release checks for queued, running or dead scoring jobs, unresolved submissions and required open review items, then enqueues the publication worker. The worker repeats the barrier under the stage row lock and commits the marker, per-submission feedback flags/visible points, and public leaderboard refresh enqueue in one transaction. Participant results, leaderboard, team score and submission verdict details fail closed until publication completes. The per-submission `feedback_released` field is an additional gate, not a replacement for the stage marker.

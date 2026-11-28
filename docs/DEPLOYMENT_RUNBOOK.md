@@ -101,29 +101,15 @@ Procedure:
    - Admin pass-through: create event and teams -> register a participant in Admin > Participants (email, name and team) -> verify the new account has no password -> first sign-in with that registered email sets the initial password -> subsequent sign-in checks that password -> create challenge, upload the participant files, freeze, publish, enter ground truth via the GT endpoints (step-up required) -> submit one report and one flag end to end.
 9. Backups before going live: see BACKUP_AND_RECOVERY.md; the restore drill is a readiness gate (`backup_restore`).
 
-## Upgrade ordering for account and publication migrations
+## Upgrade ordering for the account-policy migrations
 
-For releases that apply migrations `0006_remove_legacy_account_tokens.sql`,
-`0007_remove_account_status.sql`, `0008_drop_team_status.sql`, or
-`0009_stage_results_publication.sql`, do not run an old application against
-the new schema. Migration `0006` removes the invite/reset-token stores and
-breaks only the legacy routes that referenced them. Migrations `0007` and
-`0008` drop `app.users.status` and `app.teams.status`, which a pre-migration
-build selects on authenticated requests (every authenticated request reads
-`users.status`); an old build therefore fails across the API, not just on the
-removed routes, until the compatible build is running.
+For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql`, `0008_drop_team_status.sql`, `0009_scoring_pipeline.sql` or `0010_stage_results_publication.sql`, do not run the old application against the new schema. `0006` breaks only the invite/reset routes it removes, but `0007` and `0008` drop `app.users.status` and `app.teams.status`, which a pre-migration build selects on authenticated routes (every authenticated request reads `users.status`), so a running old build fails across the whole API, not just on removed routes, until the new build is up:
 
 1. Stop the old API and worker processes.
 2. Apply database migrations with `scripts/migrate.sh`.
-3. Start the application build that no longer references invite/password-reset
-   tables, `app.users.status`, or `app.teams.status`, and understands
-   `stages.results_published_at`.
-4. Verify `/health`, sign in with one participant and one staff test account,
-   and run the PostgreSQL-backed test suite before reopening the event.
-5. Migration `0009_stage_results_publication.sql` is additive. It deliberately
-   does not backfill legacy released rows. A stage with a null publication
-   marker remains hidden until an organizer safely completes the explicit
-   release workflow. Never set or backfill this marker manually.
+3. Start the application build that no longer references invite/password-reset tables, `app.users.status` or `app.teams.status`, and that understands the new scoring pipeline columns/tables and `stages.results_published_at`.
+4. Verify `/health`, sign in with one participant and one staff test account, and run the PostgreSQL-backed test suite before reopening the event.
+5. Migration `0010_stage_results_publication.sql` deliberately does not backfill legacy released rows. A stage with a null publication marker remains hidden until an organizer safely completes the explicit release workflow. Never set or backfill this marker manually.
 
 ## Event-specific account lifecycle
 
@@ -154,19 +140,10 @@ removed routes, until the compatible build is running.
    - Pause/resume/extend/time-adjustments all require reason codes and are audited (TIM-05).
    - Per-user `time_adjustments` shift only that user's effective deadline.
 8. T-end: `end` -> `evaluate` -> `release`.
-   - `evaluate` moves an ended stage to evaluating; it does not apply penalties,
-     code-review defaults, or participant visibility.
-   - Workers complete per-submission matching, flag verification, reviewer
-     decisions, and organizer-recorded test-result work.
-   - `release` requires fresh step-up and is blocked while queued, running, or
-     dead scoring jobs, unresolved submissions, or required open review work
-     remain. The publication worker repeats this barrier while holding the
-     stage row lock.
-   - Only after the barrier passes does the worker apply release defaults and
-     eligible penalties, set submission feedback and `results_published_at`,
-     and enqueue the public leaderboard snapshot in the same transaction.
-     Accepted-but-unreviewed award units receive the configured default review
-     quality (default 0.8), recorded as RELEASE_DEFAULT and disputable.
+   - `evaluate` moves an ended stage to evaluating; it does not apply penalties, review defaults or participant visibility.
+   - Workers complete per-submission evaluation, flag verification, reviewer decisions and organizer-recorded test-result work.
+   - `release` requires fresh step-up and is blocked while queued, running or dead scoring jobs, unresolved submissions or required open review work remain. The publication worker repeats the barrier while holding the stage row lock.
+   - Only after the barrier passes does the worker apply release defaults/penalties, set feedback flags and `results_published_at`, and enqueue the public leaderboard snapshot in the same transaction. Accepted-but-unreviewed award units receive the configured default review quality (default 0.8), recorded as RELEASE_DEFAULT and disputable.
 9. Post-release:
    - Handle disputes via `/v1/admin/disputes` (upheld adjustments append ledger entries).
    - Verify the audit chain (`GET /v1/admin/audit/verify` intact).
@@ -194,6 +171,4 @@ removed routes, until the compatible build is running.
 
 ## Result publication recovery
 
-If a legacy released stage has no non-null `results_published_at`, do not manually set the marker or backfill it. Participants remain hidden. Reconcile the job queue and review backlog, resolve dead scoring tasks through the documented operator workflow, then repeat the explicit step-up Release action. The publication worker repeats the same fail-closed barrier; an incomplete stage remains unpublished. A failed publication job should be retried only after its blocker is resolved. The worker checks the publication marker before writing and uses idempotent ledger checks.
-
-The publication transaction commits the marker, feedback flags and public leaderboard refresh enqueue together. If a required scoring or review job is dead, publication remains blocked until that job is reconciled and the barrier passes. Record blocker counts and operator action in the event audit trail.
+A legacy released stage with a null `results_published_at` remains hidden. Do not backfill or set the marker manually. Reconcile queued/running/dead scoring jobs, resolve required review work, then repeat the explicit step-up Release action. The publication worker repeats the same barrier; an incomplete stage remains unpublished. The marker, feedback flags and public snapshot enqueue are committed atomically. A failed publication task should be retried only after the blocking work is reconciled.

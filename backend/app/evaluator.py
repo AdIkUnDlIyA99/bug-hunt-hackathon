@@ -250,6 +250,7 @@ def create_review_item(payload: dict) -> None:
             },
         )
 
+
 @jobs.handler("verify_flag")
 def verify_flag(payload: dict) -> None:
     submission_id = payload["submission_id"]
@@ -485,7 +486,9 @@ def apply_test_results(payload: dict) -> None:
                 continue
             with gt_session() as gts:
                 bug = gts.execute(
-                    text("SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"),
+                    text(
+                            "SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"
+                        ),
                     {"c": unit_id, "v": str(sub["challenge_version_id"])},
                 ).first()
             bug_points = float(bug[0]) if bug else 0.0
@@ -507,6 +510,19 @@ def apply_test_results(payload: dict) -> None:
                 note=f"passed {passed}/{total}",
                 dedupe_award=True,
             )
+        from .scoring import finalize_submission_score
+
+        finalize_submission_score(
+            session,
+            submission_id=submission_id,
+            stage_id=str(sub["stage_id"]),
+            team_id=str(sub["team_id"]),
+            event_id=str(sub["event_id"]),
+            author_id=str(sub["author_id"]),
+            tenant_id=str(sub["tenant_id"]),
+            received_at=sub["received_at"],
+            kind=sub["kind"],
+        )
 
 
 @jobs.handler("release_feedback")
@@ -561,7 +577,7 @@ def release_feedback(payload: dict) -> None:
                     "SELECT s.id, s.team_id, s.challenge_version_id, e.tenant_id "
                     "FROM app.submissions s JOIN app.events e ON e.id = s.event_id "
                     "WHERE s.stage_id = CAST(:s AS uuid) AND s.status IN ('decided','matched_auto','ledgered') "
-                    "AND s.kind IN ('bug_report','level_report')"
+                    "AND s.kind IN ('bug_report', 'level_report') AND s.matched_bug_code IS NOT NULL"
                 ),
                 {"s": stage_id},
             )
@@ -610,7 +626,9 @@ def release_feedback(payload: dict) -> None:
                 )
             if claims:
                 session.execute(
-                    text("UPDATE app.submissions SET status='ledgered' WHERE id = CAST(:sid AS uuid)"),
+                    text(
+                        "UPDATE app.submissions SET status='ledgered', evaluation_state='SCORED' WHERE id = CAST(:sid AS uuid)"
+                    ),
                     {"sid": str(row["id"])},
                 )
 
@@ -620,10 +638,8 @@ def release_feedback(payload: dict) -> None:
             rejects = (
                 session.execute(
                     text(
-                        "SELECT s.team_id, e.tenant_id, count(*) AS n "
-                        "FROM app.submissions s JOIN app.events e ON e.id = s.event_id "
-                        "WHERE s.stage_id = CAST(:s AS uuid) AND s.status = 'rejected_auto' "
-                        "AND s.kind = 'bug_report' GROUP BY s.team_id, e.tenant_id"
+                        "SELECT s.team_id, e.tenant_id, count(*) AS n FROM app.submissions s JOIN app.events e ON e.id = s.event_id "
+                        "WHERE s.stage_id = CAST(:s AS uuid) AND s.status = 'rejected_auto' AND s.kind IN ('bug_report', 'level_report') GROUP BY s.team_id, e.tenant_id"
                     ),
                     {"s": stage_id},
                 )
@@ -678,6 +694,7 @@ def release_feedback(payload: dict) -> None:
         )
         jobs.enqueue(session, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
 
+
 def _stage_max_points(session, stage_id: str) -> float:
     challenge_ids = (
         session.execute(
@@ -706,7 +723,7 @@ def refresh_leaderboard(payload: dict) -> None:
     with app_session() as session:
         stage = (
             session.execute(
-                text("SELECT id, status, config, event_id FROM app.stages WHERE id = CAST(:s AS uuid)"),
+                text("SELECT id, status, config, event_id, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"),
                 {"s": stage_id},
             )
             .mappings()
@@ -714,8 +731,11 @@ def refresh_leaderboard(payload: dict) -> None:
         )
         if stage is None:
             return
-        if stage["status"] in ("released", "final"):
-            release_feedback({"stage_id": stage_id})
+        # A released status alone is not proof that publication completed.
+        # Never let a leaderboard refresh invoke release scoring or expose an
+        # unpublished stage.
+        if stage["status"] in ("released", "final") and stage["results_published_at"] is None:
+            return
         cfg = stage["config"] or {}
         if visibility is None:
             mode = cfg.get("leaderboard_mode", "hidden")

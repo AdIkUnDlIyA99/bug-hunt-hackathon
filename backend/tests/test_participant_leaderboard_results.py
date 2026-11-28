@@ -46,13 +46,25 @@ def _main_stage() -> dict:
     return dict(row)
 
 
-def _set_stage(stage_id: str, *, status: str, config: dict) -> None:
+def _set_stage(
+    stage_id: str,
+    *,
+    status: str,
+    config: dict,
+    results_published_at: datetime | None = None,
+) -> None:
     with app_session() as s:
         s.execute(
             text(
-                "UPDATE app.stages SET status = :status, config = CAST(:config AS jsonb) WHERE id = CAST(:stage AS uuid)"
+                "UPDATE app.stages SET status = :status, config = CAST(:config AS jsonb), "
+                "results_published_at = :published_at WHERE id = CAST(:stage AS uuid)"
             ),
-            {"status": status, "config": json.dumps(config), "stage": stage_id},
+            {
+                "status": status,
+                "config": json.dumps(config),
+                "stage": stage_id,
+                "published_at": results_published_at,
+            },
         )
 
 
@@ -204,7 +216,7 @@ def test_hidden_leaderboard_denies_participants_but_allows_staff(client):
 
     denied = participant.get(f"/v1/leaderboard/{stage['id']}")
     assert denied.status_code == 200
-    assert denied.json() == {"visible": False, "message": "The leaderboard is hidden for this round."}
+    assert denied.json() == {"visible": False, "message": "Results have not been released yet."}
     assert "snapshot" not in denied.json()
 
     staff = reviewer.get(f"/v1/leaderboard/{stage['id']}")
@@ -219,7 +231,7 @@ def test_hidden_leaderboard_denies_participants_but_allows_staff(client):
 
 def test_released_round_publishes_hidden_mode_snapshot_to_participant(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "hidden"})
+    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "hidden"}, results_published_at=datetime(2025, 1, 1, tzinfo=UTC))
     created_at = datetime(2026, 1, 2, tzinfo=UTC)
     payload = {"rows": [{"team_id": "team-lambda", "total": 115.0}], "visibility": "public"}
     _insert_snapshot(stage, 7, payload, visibility="public", created_at=created_at)
@@ -239,8 +251,9 @@ def test_frozen_leaderboard_uses_latest_snapshot_older_than_delay(client):
     stage = _main_stage()
     _set_stage(
         str(stage["id"]),
-        status="active",
+        status="released",
         config={"leaderboard_mode": "frozen", "leaderboard_delay_s": 3600},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
     )
     now = datetime.now(UTC)
     snapshots = {
@@ -266,8 +279,9 @@ def test_live_leaderboard_uses_latest_snapshot_regardless_of_age(client):
     stage = _main_stage()
     _set_stage(
         str(stage["id"]),
-        status="active",
+        status="released",
         config={"leaderboard_mode": "live", "leaderboard_delay_s": 3600},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
     )
     old = datetime(2026, 1, 1, tzinfo=UTC)
     recent = datetime(2026, 1, 2, tzinfo=UTC)
@@ -287,7 +301,7 @@ def test_live_leaderboard_uses_latest_snapshot_regardless_of_age(client):
 
 def test_visible_leaderboard_without_snapshot_has_explicit_empty_state(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="active", config={"leaderboard_mode": "live"})
+    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "live"}, results_published_at=datetime(2025, 1, 1, tzinfo=UTC))
     participant = participant_client(client, "p1.team1@example.com")
 
     response = participant.get(f"/v1/leaderboard/{stage['id']}")
@@ -325,7 +339,7 @@ def test_results_are_hidden_before_feedback_release(client):
 
 def test_results_aggregate_only_the_callers_team_and_stage_without_penalties(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "live"})
+    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "live"}, results_published_at=datetime(2025, 1, 1, tzinfo=UTC))
     received = datetime(2026, 1, 1, tzinfo=UTC)
     first = _insert_submission(
         stage,
