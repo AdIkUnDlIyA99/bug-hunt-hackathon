@@ -153,6 +153,7 @@ All of these must be green before the event goes live. They map to the seeded `a
 Per-suite gates for every code change:
 
 - pytest suite green against PostgreSQL (91 tests collected and passing at the 2026-11-28 merge snapshot).
+- Frontend rendering regression tests (`cd frontend && npm test`, node:test): 23 tests, all passing at the 2026-11-28 merge snapshot.
 - e2e journey 46/46.
 - frontend build clean.
 - frontend SSR rendering regression test clean.

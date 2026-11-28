@@ -69,7 +69,10 @@ def main() -> int:
     r = oc.post(f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "e2e rehearsal: event to ready"})
     check("event configured -> ready", r.status_code == 200, r.text[:200])
     for item in oc.get(f"{BASE}/v1/admin/events/{event_id}/readiness").json()["items"]:
-        oc.post(f"{BASE}/v1/admin/events/{event_id}/readiness/{item['key']}", json={"state": "checked"})
+        oc.post(
+            f"{BASE}/v1/admin/events/{event_id}/readiness/{item['key']}",
+            json={"state": "checked", "reason": "e2e rehearsal: readiness checked"},
+        )
     r = oc.post(f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "e2e rehearsal: event live"})
     check("readiness gate blocks/permits live transition", r.status_code == 200, r.text[:200])
     # stage id from a staff state read (staff see configured+ stages too)

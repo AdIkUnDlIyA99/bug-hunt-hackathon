@@ -134,3 +134,13 @@ enforce the blocking ones).
     ownership-scoped everywhere (refresh, logout, `DELETE /v1/me/sessions/{id}`)
     with a two-user regression test (`tests/test_auth_session_ownership.py`).
     Full WebAuthn-bound session tokens remain future hardening.
+23. REM-021 worker leader election (audit note, correctness depends on pool
+    behavior): the deadline scan holds its `pg_try_advisory_lock` on an
+    arbitrary pooled connection that is returned to the pool rather than held
+    on a dedicated checkout for the whole worker lifetime. This is correct
+    while the worker stays single-threaded with SQLAlchemy's LIFO pool (the
+    same connection is handed back), but a threaded handler or pool change
+    would break re-election. Moving the lock to a dedicated connection (and
+    releasing it on shutdown) is tracked here rather than risked in this
+    merge; the failure mode is "no worker runs the scan", which is loud and
+    observable in the job queue, not silent corruption.

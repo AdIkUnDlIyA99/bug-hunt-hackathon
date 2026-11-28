@@ -101,13 +101,16 @@ def set_flag(name: str, enabled: bool, reason: str, actor_id: str) -> None:
         # Locked flag: the boot configuration denies this capability, so a
         # runtime flip may not grant it.
         raise PermissionError(f"flag {name} is locked by the boot configuration")
+    # A manual flip clears any expiry: an emergency OFF window must never
+    # silently re-enable the capability when the leftover expiry passes.
     with app_session() as s:
         s.execute(
             text(
-                "INSERT INTO app.feature_flags (name, enabled, reason, changed_by) "
-                "VALUES (:n, :e, :r, CAST(:a AS uuid)) "
+                "INSERT INTO app.feature_flags (name, enabled, reason, changed_by, expires_at) "
+                "VALUES (:n, :e, :r, CAST(:a AS uuid), NULL) "
                 "ON CONFLICT (name) DO UPDATE SET enabled = EXCLUDED.enabled, "
-                "reason = EXCLUDED.reason, changed_by = EXCLUDED.changed_by, changed_at = now()"
+                "reason = EXCLUDED.reason, changed_by = EXCLUDED.changed_by, "
+                "changed_at = now(), expires_at = NULL"
             ),
             {"n": name, "e": enabled, "r": reason, "a": actor_id},
         )

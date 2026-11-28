@@ -52,6 +52,7 @@ def test_flag_flip_requires_admin_step_up_and_reason(client):
     # reason is mandatory (audited operator action)
     no_reason = admin.post("/v1/admin/ops/flags/flag_disputes_enabled", json={"enabled": False})
     assert no_reason.status_code == 422, no_reason.text
+    assert "reason" in no_reason.text
 
     # unknown flag names are rejected by the allow-list
     unknown = admin.post("/v1/admin/ops/flags/flag_nonsense", json={"enabled": False, "reason": "not a real flag"})
@@ -112,7 +113,7 @@ def test_locked_flag_cannot_be_enabled_at_runtime(client):
     assert runner["effective_enabled"] is False
 
 
-def test_submission_kill_switch_gates_intake(client, seeded_db):
+def test_submission_kill_switch_gates_intake(client):
     """Flipping flag_submissions_enabled off returns SUBMISSIONS_DISABLED."""
     from flow_helpers import enter_workspace, flow_client, go_live, lock_repo
 

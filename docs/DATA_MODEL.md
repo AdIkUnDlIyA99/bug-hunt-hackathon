@@ -8,7 +8,7 @@ Source of truth: `backend/migrations/0001_init.sql` (652 lines), applied by `scr
 
 - Versioned plain SQL files in `backend/migrations/`, applied in filename order by `scripts/migrate.sh`. `app.schema_migrations (filename PRIMARY KEY, applied_at)` records what ran; applied files are skipped, `ON_ERROR_STOP=1` aborts on failure. Rationale recorded in `scripts/gen_initial_migration.py` (ADR-018): transparent, reviewable SQL over an ORM-autogenerate black box, expand/contract style.
 - Migrations always run as `PGUSER=pgadmin` (database owner). Runtime roles (`app_api`, `gt_admin`) never migrate; DDL grants are established by `scripts/dev_db.sh` plus migration ownership.
-- The migrations are the numbered SQL files in `backend/migrations/` (currently `0001_init.sql` through `0007_drop_team_status.sql`); that directory, not a count restated here, is the authoritative list. The seed script (`backend/seed.py`) is data, not DDL, and is dev/test-only.
+- The migrations are the numbered SQL files in `backend/migrations/` (currently `0001_init.sql` through `0010_feature_flags.sql`); that directory, not a count restated here, is the authoritative list. The seed script (`backend/seed.py`) is data, not DDL, and is dev/test-only.
 
 ## 2. Schema `app` (32 tables, participant/admin domain)
 

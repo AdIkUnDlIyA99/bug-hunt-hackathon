@@ -56,7 +56,10 @@ def go_live(client: TestClient) -> str:
             f"/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "test setup: event to ready"}
         ).raise_for_status()
         for item in oc.get(f"/v1/admin/events/{event_id}/readiness").json()["items"]:
-            oc.post(f"/v1/admin/events/{event_id}/readiness/{item['key']}", json={"state": "checked"})
+            oc.post(
+                f"/v1/admin/events/{event_id}/readiness/{item['key']}",
+                json={"state": "checked", "reason": "test setup: readiness checked"},
+            )
         oc.post(
             f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "test setup: event live"}
         ).raise_for_status()

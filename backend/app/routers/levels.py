@@ -994,7 +994,7 @@ def repo_file(
 #                 schema; metadata is retained immutably after submit);
 #   * abandoned = staged but never submitted past the level window: must be
 #                 reaped by a cleanup job and the storage object deleted.
-# NOTE: migration 0008 (REM-015/025) widens the submission_artifacts.status
+# NOTE: migration 0009 (REM-015/025) widens the submission_artifacts.status
 # CHECK to ('staged','submitted','used','abandoned'), so the full lifecycle is
 # now representable. The staged row + created_at cleanup job, a
 # staged-artifact GET/status/delete endpoint surface and a per-participant/team

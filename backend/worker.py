@@ -132,7 +132,7 @@ def _on_shutdown() -> None:
     log.info("worker shutting down: in-flight jobs at signal time: %d", _in_flight_count())
     try:
         with app_session() as s:
-            # Own leases first (REM-021/070, migration 0007): jobs this worker
+            # Own leases first (REM-021/070, migration 0008): jobs this worker
             # claimed and had not finished go straight back to the queue keyed on
             # jobs.WORKER_ID recorded by claim_next, instead of idling until lease
             # expiry. Then the crash-recovery sweep for any other expired lease.

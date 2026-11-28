@@ -21,7 +21,7 @@ from .db import app_session, uuid7
 
 RETRY_BACKOFF_S = [10, 60, 300, 900]
 
-# REM-021/070: stable worker identity for lease ownership (migration 0007).
+# REM-021/070: stable worker identity for lease ownership (migration 0008).
 # hostname:pid is unique per process on one host and readable in logs; jobs
 # claimed by this process record it so graceful shutdown can requeue exactly
 # this worker's still-running leases (db.requeue_owned_leases).
@@ -56,7 +56,7 @@ def claim_next(session: Session, *, lease_s: int = 120, kinds: list[str] | None 
             text(
                 # The only dynamic SQL fragment is one of two fixed literals
                 # ("AND kind = ANY(:kinds)" or ""); every value crosses only as a bind parameter.
-                # lease_owner (REM-021/070, migration 0007) records this worker as the
+                # lease_owner (REM-021/070, migration 0008) records this worker as the
                 # lease holder so shutdown can requeue exactly its own running jobs.
                 "UPDATE app.jobs SET status='running', lease_until = :lease, lease_owner = :worker, "
                 "attempts = attempts + 1, updated_at = :now "  # nosec B608
@@ -90,7 +90,7 @@ def claim_next_for_kind(session: Session, kind: str, *, lease_s: int = 120) -> d
 def complete(session: Session, job_id: str) -> None:
     # REM-070: status flip to 'done' clears lease_until, releasing the lease so
     # requeue_expired_leases cannot reclaim a finished job; lease_owner is
-    # cleared too (NULL when pending/done, per migration 0007).
+    # cleared too (NULL when pending/done, per migration 0008).
     session.execute(
         text("UPDATE app.jobs SET status='done', lease_until=NULL, lease_owner=NULL, updated_at=:now WHERE id=:id"),
         {"now": datetime.now(UTC), "id": job_id},

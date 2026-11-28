@@ -13,8 +13,10 @@ modular monolith, React SPA, durable Postgres job queue) for a 1-day offline
 debugging competition ("Fall Back", Software Development Club, VIT Bhopal
 University, 6 December 2026, teams of 4-5, up to 50 participants / 12 teams).
 
-Today accounts exist only through the organizer seed and organizer-created
-invites. There is no public registration and no payments. Design and implement
+Today accounts exist only through the organizer seed and admin-registered
+accounts (no invite tokens; migration 0005 dropped the legacy invite/reset
+tables, migration 0006 removed account lifecycle status). There is no public
+registration and no payments. Design and implement
 team registration via registration links, with payments behind a placeholder
 gateway adapter that is BUILT IN BUT DISABLED BY DEFAULT. In dev mode
 (PAYMENTS_ENABLED=false) registration must complete without any payment so the
@@ -57,7 +59,7 @@ A. Registration flow (works today with payments off):
    - Registration state machine: draft -> pending_payment (only when payments
      enabled) -> confirmed -> withdrawn/cancelled. With payments disabled the
      transition is draft -> confirmed directly.
-   - Caps enforced server-side: max teams, max participants, team size 4-5,
+   - Caps enforced server-side: max teams, max participants, team size up to the configured per-team member cap (max_team_members, currently 6; error TEAM_FULL),
      registration deadline from the event row (server clock, never client).
    - Duplicate prevention: one confirmed team per registration code; one
      membership per (event, user); emails unique (existing constraint).

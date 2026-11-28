@@ -50,6 +50,8 @@ def test_user_can_revoke_own_session_and_its_tokens(client):
 
     # and its refresh tokens are revoked: the cookie can no longer rotate
     # (the caller's own access token also dies with its revoked session).
+    dead = b.get("/v1/me")
+    assert dead.status_code == 401, dead.text
     from app.db import app_session
     from sqlalchemy import text
 

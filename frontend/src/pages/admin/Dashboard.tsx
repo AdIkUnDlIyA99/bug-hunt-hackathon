@@ -26,7 +26,7 @@ import {
   StatusChip,
   KVRow,
 } from '../../ui/components'
-import { adminErrorText, downloadCsv, StepUpPanel, useStepUpWindow } from '../../components/StepUp'
+import { adminErrorText, downloadCsv, needsStepUp, StepUpPanel, useStepUpWindow } from '../../components/StepUp'
 
 /* event lifecycle transitions as implemented by the backend */
 const EVENT_TRANSITIONS: Record<string, string[]> = {
@@ -833,7 +833,7 @@ function OperatorKillSwitchesSection() {
       await queryClient.invalidateQueries({ queryKey: ['admin-health'] })
       setReason('')
     } catch (err) {
-      if (err instanceof ApiRequestError && err.code === 'ADMIN_STEP_UP_REQUIRED') setStepUpUntil(null)
+      if (needsStepUp(err)) setStepUpUntil(null)
       setError(adminErrorText(err))
     } finally {
       setBusy(null)

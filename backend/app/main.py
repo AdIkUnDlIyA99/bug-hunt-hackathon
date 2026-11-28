@@ -14,9 +14,10 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials
 
 from .config import cors_origins, settings, validate_production_config
-from .deps import Principal, require_staff
+from .deps import Principal, get_principal, require_staff
 from .errors import ApiError, api_error_handler, unhandled_error_handler
 from .routers import (
     admin,
@@ -221,9 +222,14 @@ def create_app() -> FastAPI:
         # header (401 without a token, 403 for non-staff); queue depth and
         # lease owners come from the app.jobs table via the app session.
         if detail == "full":
-            from .deps import get_principal
-
-            principal = get_principal(request)
+            # Resolve the bearer credentials explicitly: calling get_principal
+            # directly would leave its `creds` parameter at the FastAPI
+            # `Depends(...)` sentinel object (audit finding) instead of parsing
+            # the header, turning this branch into a 500 for every caller.
+            authorization = request.headers.get("authorization", "")
+            scheme, _, token = authorization.partition(" ")
+            creds = HTTPAuthorizationCredentials(scheme=scheme, credentials=token) if token else None
+            principal = get_principal(request, creds)
             if principal.role not in ("reviewer", "organizer", "admin"):
                 raise ApiError("AUTH_FORBIDDEN")
             from .db import app_session

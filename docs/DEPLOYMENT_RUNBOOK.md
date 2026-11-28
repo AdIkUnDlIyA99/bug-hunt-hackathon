@@ -112,7 +112,7 @@ just on removed routes, until the new build is up.
 ## Worker lifecycle (REM-052 note)
 
 - Worker leader election: the deadline auto-submit scan is guarded by a session-level `pg_try_advisory_lock` on a fixed key (REM-021), so with N workers running only the elected leader runs the singleton scan; the others skip it. No external scheduler is required.
-- Graceful shutdown drain: on SIGTERM/SIGINT the worker stops claiming new jobs, lets in-flight work finish (REM-070), requeues its own still-running leases once (`db.requeue_owned_leases`, keyed on the `lease_owner` column set by `jobs.claim_next` - migration 0007), then exits cleanly. Use a normal `SIGTERM` when restarting the worker under systemd (`TimeoutStopSec` should exceed the longest job).
+- Graceful shutdown drain: on SIGTERM/SIGINT the worker stops claiming new jobs, lets in-flight work finish (REM-070), requeues its own still-running leases once (`db.requeue_owned_leases`, keyed on the `lease_owner` column set by `jobs.claim_next` - migration 0008), then exits cleanly. Use a normal `SIGTERM` when restarting the worker under systemd (`TimeoutStopSec` should exceed the longest job).
 - GT credential boundary (REM-002): running pre-split (API and worker on the same host with GT credentials) must be explicitly acknowledged with `EVALUATOR_SPLIT=1` in the environment; otherwise startup refuses. See `docs/SECURITY_ARCHITECTURE.md` section 13.
 
 ## 3. Event-day launch sequence

@@ -1926,12 +1926,16 @@ def readiness(event_id: str, p: Principal = Depends(require_organizer)):
 
 class ReadinessIn(BaseModel):
     state: str = Field(default="checked", pattern="^(checked|unchecked|na)$")
+    reason: str = Field(min_length=3, max_length=500)
 
 
 @router.post("/admin/events/{event_id}/readiness/{key}")
 def set_readiness(
-    event_id: str, key: str, body: ReadinessIn, request: Request, p: Principal = Depends(require_organizer)
+    event_id: str, key: str, body: ReadinessIn, request: Request, p: Principal = Depends(step_up_verified)
 ):
+    # REM-005 residue (audit finding): readiness toggles are privileged setup
+    # mutations, so they take the same step-up + mandatory audited reason as
+    # the other lifecycle transitions.
     with app_session() as s:
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
         s.execute(
@@ -1948,8 +1952,8 @@ def set_readiness(
             entity_type="event",
             entity_id=event_id,
             request_id=request.state.request_id,
+            details={"key": key, "state": body.state, "reason": body.reason},
             event_scope=f"event:{event_id}",
-            details={"key": key, "state": body.state},
         )
     return {"ok": True}
 

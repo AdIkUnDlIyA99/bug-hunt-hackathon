@@ -18,6 +18,7 @@ from sqlalchemy import text
 from ..db import app_session, db_now
 from ..deps import Principal, get_principal, require_role
 from ..errors import ApiError
+from ..feature_flags import is_enabled as _flag_enabled
 
 router = APIRouter(tags=["state"])
 
@@ -175,7 +176,11 @@ def participant_config(
     payload = {
         "stage_id": str(stage["id"]),
         "grace_seconds": stage["grace_seconds"],
-        "runner_enabled": bool(ev.get("features", {}).get("runner_enabled", False)),
+        # REM-036: report the EFFECTIVE runner state (event config AND the
+        # runtime kill switch), so a participant never sees runner_enabled
+        # while the runner endpoints answer RUNNER_UNAVAILABLE.
+        "runner_enabled": bool(ev.get("features", {}).get("runner_enabled", False))
+        and _flag_enabled("flag_runner_enabled"),
         "ai_assessment_enabled": bool(ev.get("features", {}).get("ai_assessment_enabled", False)),
         "scoring_weights": ev.get("scoring", {}).get("weights", {}),
         "ctf_bonus_cap_points": ev.get("scoring", {}).get("ctf_bonus_cap_points"),
