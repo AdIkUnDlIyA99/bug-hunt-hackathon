@@ -441,10 +441,7 @@ def test_released_submission_list_and_detail_expose_only_released_fields(client)
     )
     with app_session() as s:
         s.execute(
-            text(
-                "UPDATE app.stages SET status='released', results_published_at=now() "
-                "WHERE id = CAST(:stage AS uuid)"
-            ),
+            text("UPDATE app.stages SET status='released', results_published_at=now() WHERE id = CAST(:stage AS uuid)"),
             {"stage": context["stage_id"]},
         )
 
@@ -513,10 +510,7 @@ def test_dispute_requires_release_then_persists_team_scoped_effect(client):
     statement = "The released decision does not match the reproduced behavior."
     with app_session() as s:
         s.execute(
-            text(
-                "UPDATE app.stages SET status='released', results_published_at=now() "
-                "WHERE id = CAST(:stage AS uuid)"
-            ),
+            text("UPDATE app.stages SET status='released', results_published_at=now() WHERE id = CAST(:stage AS uuid)"),
             {"stage": context["stage_id"]},
         )
     blocked = pc.post(f"/v1/submissions/{fixture['id']}/dispute", json={"statement": statement})

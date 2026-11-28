@@ -71,7 +71,7 @@ def leaderboard(
                 text(
                     "SELECT version, payload, created_at FROM app.leaderboard_snapshots "
                     "WHERE stage_id = CAST(:s AS uuid) AND created_at <= :cutoff "
-                    "AND (:published_at IS NULL OR created_at >= :published_at) "
+                    "AND (CAST(:published_at AS timestamptz) IS NULL OR created_at >= CAST(:published_at AS timestamptz)) "
                     "ORDER BY version DESC LIMIT 1"
                 ),
                 {"s": stage_id, "cutoff": cutoff, "published_at": stage["results_published_at"]},

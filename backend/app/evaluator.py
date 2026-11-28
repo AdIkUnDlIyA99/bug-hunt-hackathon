@@ -486,9 +486,7 @@ def apply_test_results(payload: dict) -> None:
                 continue
             with gt_session() as gts:
                 bug = gts.execute(
-                    text(
-                            "SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"
-                        ),
+                    text("SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"),
                     {"c": unit_id, "v": str(sub["challenge_version_id"])},
                 ).first()
             bug_points = float(bug[0]) if bug else 0.0
@@ -598,7 +596,9 @@ def release_feedback(payload: dict) -> None:
                     continue
                 with gt_session() as gts:
                     bug = gts.execute(
-                        text("SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"),
+                        text(
+                            "SELECT points FROM gt.gt_bugs WHERE code = :c AND challenge_version_id = CAST(:v AS uuid)"
+                        ),
                         {"c": unit_id, "v": str(row["challenge_version_id"])},
                     ).first()
                 bug_points = float(bug[0]) if bug else 0.0
@@ -723,7 +723,9 @@ def refresh_leaderboard(payload: dict) -> None:
     with app_session() as session:
         stage = (
             session.execute(
-                text("SELECT id, status, config, event_id, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"),
+                text(
+                    "SELECT id, status, config, event_id, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"
+                ),
                 {"s": stage_id},
             )
             .mappings()

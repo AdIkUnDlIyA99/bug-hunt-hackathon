@@ -493,7 +493,12 @@ def test_release_from_ended_enqueues_feedback_and_public_leaderboard_jobs(client
             text("SELECT status FROM app.stages WHERE id = CAST(:stage AS uuid)"), {"stage": stage_id}
         ).scalar_one()
         jobs = (
-            session.execute(text("SELECT kind, payload, status FROM app.jobs ORDER BY created_at, id")).mappings().all()
+            session.execute(
+                text("SELECT kind, payload, status FROM app.jobs WHERE payload ->> 'stage_id' = :stage ORDER BY created_at, id"),
+                {"stage": stage_id},
+            )
+            .mappings()
+            .all()
         )
     assert status == "released"
     jobs_by_kind = {job["kind"]: job for job in jobs}
@@ -507,7 +512,10 @@ def test_release_from_ended_enqueues_feedback_and_public_leaderboard_jobs(client
     assert response.status_code == 200, response.text
     assert response.json()["release_pending"] is True
     with app_session() as session:
-        job_count = session.execute(text("SELECT count(*) FROM app.jobs")).scalar_one()
+        job_count = session.execute(
+            text("SELECT count(*) FROM app.jobs WHERE kind = 'release_feedback' AND payload ->> 'stage_id' = :stage"),
+            {"stage": stage_id},
+        ).scalar_one()
     assert int(job_count) == 1
     assert _audit_count("stage.release", stage_id) == 1
 

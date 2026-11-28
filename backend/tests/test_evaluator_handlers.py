@@ -635,10 +635,7 @@ def test_leaderboard_refresh_finalizes_release_before_taking_snapshot(evaluation
             {"id": rejected},
         )
         session.execute(
-            text(
-                "UPDATE app.stages SET status = 'released', results_published_at = NULL "
-                "WHERE id = CAST(:id AS uuid)"
-            ),
+            text("UPDATE app.stages SET status = 'released', results_published_at = NULL WHERE id = CAST(:id AS uuid)"),
             {"id": evaluation_case["stage_id"]},
         )
 

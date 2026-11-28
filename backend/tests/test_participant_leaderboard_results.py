@@ -231,7 +231,12 @@ def test_hidden_leaderboard_denies_participants_but_allows_staff(client):
 
 def test_released_round_publishes_hidden_mode_snapshot_to_participant(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "hidden"}, results_published_at=datetime(2025, 1, 1, tzinfo=UTC))
+    _set_stage(
+        str(stage["id"]),
+        status="released",
+        config={"leaderboard_mode": "hidden"},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
     created_at = datetime(2026, 1, 2, tzinfo=UTC)
     payload = {"rows": [{"team_id": "team-lambda", "total": 115.0}], "visibility": "public"}
     _insert_snapshot(stage, 7, payload, visibility="public", created_at=created_at)
@@ -301,7 +306,12 @@ def test_live_leaderboard_uses_latest_snapshot_regardless_of_age(client):
 
 def test_visible_leaderboard_without_snapshot_has_explicit_empty_state(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "live"}, results_published_at=datetime(2025, 1, 1, tzinfo=UTC))
+    _set_stage(
+        str(stage["id"]),
+        status="released",
+        config={"leaderboard_mode": "live"},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
     participant = participant_client(client, "p1.team1@example.com")
 
     response = participant.get(f"/v1/leaderboard/{stage['id']}")
@@ -339,7 +349,12 @@ def test_results_are_hidden_before_feedback_release(client):
 
 def test_results_aggregate_only_the_callers_team_and_stage_without_penalties(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "live"}, results_published_at=datetime(2025, 1, 1, tzinfo=UTC))
+    _set_stage(
+        str(stage["id"]),
+        status="released",
+        config={"leaderboard_mode": "live"},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
     received = datetime(2026, 1, 1, tzinfo=UTC)
     first = _insert_submission(
         stage,
@@ -450,7 +465,12 @@ def test_results_aggregate_only_the_callers_team_and_stage_without_penalties(cli
 
 def test_results_count_each_penalty_exactly_once(client):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "hidden"})
+    _set_stage(
+        str(stage["id"]),
+        status="released",
+        config={"leaderboard_mode": "hidden"},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
     fixture = _insert_submission(
         stage,
@@ -504,7 +524,12 @@ def test_results_reject_staff_role(client):
 @pytest.mark.parametrize("email", ["p1.team1@example.com", "p1.team2@example.com"])
 def test_results_use_ledger_rows_not_submission_point_metadata(client, email):
     stage = _main_stage()
-    _set_stage(str(stage["id"]), status="released", config={"leaderboard_mode": "live"})
+    _set_stage(
+        str(stage["id"]),
+        status="released",
+        config={"leaderboard_mode": "live"},
+        results_published_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
     _insert_submission(
         stage,
         email,

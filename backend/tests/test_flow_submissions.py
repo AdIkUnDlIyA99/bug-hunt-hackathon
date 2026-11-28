@@ -327,7 +327,7 @@ def test_l1_release_feedback_applies_default_code_review_and_penalty(client):
             ).scalar_one()
         )
     # Feedback stays hidden while the stage is not yet released (INT-01).
-    release_feedback({"stage_id": stage_id})
+    release_feedback({"stage_id": stage_id, "publish": False})
     with app_session() as s:
         released = s.execute(
             text("SELECT feedback_released FROM app.submissions WHERE id = CAST(:id AS uuid)"),
@@ -342,7 +342,7 @@ def test_l1_release_feedback_applies_default_code_review_and_penalty(client):
             {"id": stage_id},
         )
 
-    release_feedback({"stage_id": stage_id})
+    release_feedback({"stage_id": stage_id, "publish": True})
     with app_session() as s:
         released = s.execute(
             text("SELECT feedback_released FROM app.submissions WHERE id = CAST(:id AS uuid)"),
