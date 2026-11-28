@@ -316,7 +316,8 @@ def test_legacy_feedback_flag_does_not_bypass_publication_marker(client):
                     "JOIN app.stages st ON st.id = CAST(:stage AS uuid) AND st.event_id = t.event_id "
                     "JOIN app.challenge_versions cv ON cv.event_id = t.event_id "
                     "WHERE u.email = 'p1.team1@example.com' LIMIT 1"
-                )
+                ),
+                {"stage": stage_id},
             )
             .mappings()
             .one()
