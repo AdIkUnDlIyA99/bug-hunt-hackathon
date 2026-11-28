@@ -294,3 +294,87 @@ def test_release_waits_for_pending_scoring_work_and_retries_cleanly(client):
         ).one()
         assert after_worker[0] == "released"
         assert after_worker[1] is not None
+
+
+def test_legacy_feedback_flag_does_not_bypass_publication_marker(client):
+    """Legacy feedback flags stay hidden until the new release barrier has run."""
+    from app.db import app_session
+
+    pc = participant_client(client, "p1.team1@example.com")
+    stage_id = pc._stage_id
+    submission_id = str(uuid.uuid4())
+
+    with app_session() as s:
+        context = (
+            s.execute(
+                text(
+                    "SELECT u.id AS author_id, tm.team_id, t.event_id, e.tenant_id, cv.id AS challenge_version_id "
+                    "FROM app.users u "
+                    "JOIN app.team_members tm ON tm.user_id = u.id "
+                    "JOIN app.teams t ON t.id = tm.team_id "
+                    "JOIN app.events e ON e.id = t.event_id "
+                    "JOIN app.stages st ON st.id = CAST(:stage AS uuid) AND st.event_id = t.event_id "
+                    "JOIN app.challenge_versions cv ON cv.event_id = t.event_id "
+                    "WHERE u.email = 'p1.team1@example.com' LIMIT 1"
+                )
+            )
+            .mappings()
+            .one()
+        )
+        s.execute(
+            text(
+                "INSERT INTO app.submissions "
+                "(id, tenant_id, event_id, stage_id, challenge_version_id, team_id, author_id, "
+                "kind, idempotency_key, payload, payload_hash, status, receipt_code, title, received_at) "
+                "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), "
+                "CAST(:stage AS uuid), CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), "
+                "'bug_report', :key, '{}'::jsonb, :hash, 'matched_auto', :receipt, 'Legacy release fixture', now())"
+            ),
+            {
+                "id": submission_id,
+                "tenant": str(context["tenant_id"]),
+                "event": str(context["event_id"]),
+                "stage": stage_id,
+                "challenge": str(context["challenge_version_id"]),
+                "team": str(context["team_id"]),
+                "author": str(context["author_id"]),
+                "key": f"legacy-release-{uuid.uuid4().hex[:16]}",
+                "hash": "a" * 64,
+                "receipt": uuid.uuid4().hex[:16].upper(),
+            },
+        )
+        # Recreate the unsafe pre-migration state: the old boolean is true,
+        # but the new publication marker is NULL because the barrier never ran.
+        s.execute(
+            text(
+                "UPDATE app.stages SET status='released', results_published_at=NULL "
+                "WHERE id = CAST(:stage AS uuid)"
+            ),
+            {"stage": stage_id},
+        )
+        s.execute(
+            text(
+                "UPDATE app.submissions SET feedback_released=true, matched_bug_code='BUG-LEGACY-LEAK' "
+                "WHERE id = CAST(:id AS uuid)"
+            ),
+            {"id": submission_id},
+        )
+
+    listed = pc.get("/v1/submissions")
+    assert listed.status_code == 200, listed.text
+    item = next(row for row in listed.json()["submissions"] if row["id"] == submission_id)
+    assert item["status"] == "received"
+    assert "matched_bug_code" not in item
+    assert "points_visible" not in item
+
+    detail = pc.get(f"/v1/submissions/{submission_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["released"] is False
+    assert detail.json()["matched_bug_code"] is None
+    assert detail.json()["points"] is None
+
+    dispute = pc.post(
+        f"/v1/submissions/{submission_id}/dispute",
+        json={"statement": "The published result is incomplete and needs review."},
+    )
+    assert dispute.status_code == 422
