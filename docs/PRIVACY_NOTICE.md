@@ -22,11 +22,12 @@ FILLED: club contact email].
 
 ## 2. What is collected
 
-- Account data: your email address, your name as provided at activation, your
-  role (participant, reviewer, organizer, admin), your account status, and a
-  short internal registration identifier generated at activation. Passwords
-  are stored only as salted hashes; invite tokens and password reset tokens
-  are stored hashed and single use.
+- Account data: your email address, your name as provided at registration, your
+  role (participant, reviewer, organizer, admin), and a short internal
+  registration identifier generated when the organizers create your account.
+  Passwords are stored only as salted hashes. There are no invite, activation
+  or self-service password-reset tokens in this platform; password resets are
+  admin-only actions recorded in the audit trail.
 - Team data: your team membership (team name, join code) and your team's
   status.
 - Competition records: the submissions you file (report text, target file,
@@ -38,8 +39,8 @@ FILLED: club contact email].
   hashed IP (truncated HMAC, not the raw address), the browser user agent,
   creation time, and last-seen time. Rules acceptances are recorded per rules
   version with the same hashed IP treatment.
-- Audit trail: every privileged action on the platform (activation, stage
-  control, configuration changes, releases, dispute resolutions, ground
+- Audit trail: every privileged action on the platform (account creation,
+  stage control, configuration changes, releases, dispute resolutions, ground
   truth operations) writes an entry to a hash-chained audit log: actor, role,
   action, entity, request id, timestamp. This is what makes scoring results
   reconstructable after the event.
@@ -63,10 +64,10 @@ FILLED: club contact email].
 - No AI provider data. AI-assisted scoring is disabled in this deployment
   (ai_assessment_enabled off per DEC-13); participant report text is not sent
   to any external AI service.
-- No email marketing. Mail is limited to operational messages: invites and,
-  when an email provider is configured, password resets. In the current v1
-  deployment there is no mail provider; reset tokens are surfaced through the
-  organizer console path, never by marketing mail.
+- No email marketing. There is no mail provider in this deployment; no
+  operational mail is sent by the platform. Password resets are performed by
+  organizers through the admin console and delivered in person, never by
+  email or marketing mail.
 - No sale or sharing of data with anyone outside the club's organizing team
   and review staff.
 

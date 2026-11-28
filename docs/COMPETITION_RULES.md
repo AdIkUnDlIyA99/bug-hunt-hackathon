@@ -13,7 +13,7 @@ Development Club, VIT Bhopal University. It runs offline on campus on
 6 December 2026 (proposed date) for 180 minutes. These rules are the
 participant-facing contract for the event; the version published through the
 platform at /rules is the authoritative text, and acceptance is recorded per
-version when you activate your account and inside the lobby.
+version when you sign in and inside the lobby.
 
 ## 1. Eligibility and teams
 
@@ -29,16 +29,21 @@ version when you activate your account and inside the lobby.
 4. The organizers may cap participation (provisional capacity: 50
    participants, 12 teams) and will confirm final numbers before the event.
 
-## 2. Accounts, invites, and activation
+## 2. Accounts and sign-in
 
-1. Each registered participant receives a single-use invite link (valid 48
-   hours) to the platform's activation page. Activation sets your password and
-   records your acceptance of these rules for the published version.
-2. Passwords must be at least 12 characters; the activation page also checks
+1. Accounts are created for you by the organizers: one account per person
+   (one login; your staff or participant role is set at registration). There
+   are no invite links and no self-service activation page. Participant
+   accounts are created by the organizers through the admin console and
+   attached to your registered team; your initial password is assigned by the
+   organizers and handed over in person or through an approved one-to-one
+   channel.
+2. Passwords must be at least 12 characters; the sign-in page also checks
    for upper and lower case letters, a digit, and a symbol.
-3. If your invite expires or the link is lost, contact the organizers at
-   [TO BE FILLED: club contact email] or at the registration desk for a
-   reissued invite.
+3. If your password is lost or your account is locked out, contact the
+   organizers at [TO BE FILLED: club contact email] or at the registration
+   desk; the organizers reset it through the admin console (password resets
+   are admin-only).
 4. Acceptance of the rules version is a condition of submitting. The platform
    will not accept reports or file access from accounts without a recorded
    acceptance for the current version.
@@ -47,17 +52,22 @@ version when you activate your account and inside the lobby.
 
 ## 3. The main task
 
+The competition runs as four levels on the platform (Level 1 explain, Level 2
+flags, Level 3 fix, Level 4 report); your team advances through them in
+order, with no backtracking.
+
 1. Every team receives the same preconfigured full-stack application with
    intentionally planted defects (the Papyrus campus notes app: Node.js,
-   SQLite, and a browser front end). You receive the source files through the
-   platform when the round opens.
+   SQLite, and a browser front end). Your team lead locks one of the two
+   provided repository options (A or B) before Level 1 opens. You receive
+   the source files through the platform when the levels open.
 2. Your job: run the app locally, reproduce the failures, trace each one to
    its root cause, fix the code, and file structured bug reports through the
    platform before the deadline. Some defects span more than one file.
 3. The application's own README lists the behaviors the app should have.
    The gap between promised behavior and observed behavior is your working
    list.
-4. The server owns the clock. The round starts and ends by platform time
+4. The server owns the clock. The event starts and ends by platform time
    (Asia/Kolkata); the countdowns in your lobby and workspace are the
    authoritative ones. There is a short grace period after the deadline for
    in-flight submissions only.
@@ -88,8 +98,8 @@ severity.
 6. Claimed severity (low, medium, high, critical) is informational only.
    Awarded points come from the platform's ground truth, never from the
    severity you claim.
-7. Submissions need an active round. While the round is paused, submissions
-   are rejected; after the deadline they are rejected with the round-ended
+7. Submissions need an open level. While the event is paused, submissions
+   are rejected; after the deadline they are rejected with the level-ended
    error. A submission the server already accepted keeps its receipt even if
    the clock moved at the same moment.
 8. Drafts autosave while you write; a draft is not a submission. Only a
@@ -141,13 +151,14 @@ The full model is documented for organizers; this is what participants need.
 4. Flags are a bonus, never a substitute: no prize position depends on flags
    alone.
 
-## 8. Code execution note
+## 8. Code submission and execution note
 
 No participant code runs on the platform in this event. You run the challenge
 app on your own machine only; the platform stores and serves challenge files
-inertly and never executes anything a participant uploads (participants do
-not upload code at all in v1). Hidden functional tests are run by the
-organizers offline, not by a platform runner.
+inertly and never executes anything a participant uploads. Levels 3 and 4
+accept an uploaded fix artifact (`.zip`/`.diff`/`.patch`) as the submission
+payload; the platform inspects and stores it, never executes it. Hidden
+functional tests are run by the organizers offline, not by a platform runner.
 
 ## 9. Conduct and scope
 
@@ -164,8 +175,8 @@ organizers offline, not by a platform runner.
    polish code, reports, or submissions during the competition window. Web
    search of documentation and reference sites is allowed; asking an AI to
    generate or transform content is not. The venue network is configured so
-   AI services are unreachable during the round, and the honor declaration
-   you accept at activation covers this clause. (Policy rationale and
+   AI services are unreachable during the event window, and the honor declaration
+   you accept at sign-in covers this clause. (Policy rationale and
    enforcement layers: docs/AI_TOOLING_RESEARCH_AND_DECISION.md.)
 6. Proctors may inspect the screen and process list of a participant machine
    on reasonable suspicion, in the presence of a second proctor.
@@ -226,6 +237,13 @@ remains grounds for disqualification.
    trail. The affected countdowns reflect the adjustment automatically.
 3. The platform targets WCAG 2.2 AA: keyboard operability, visible focus,
    text-plus-color status indicators, and reduced-motion support.
+4. Before you enter a timed level, the lobby runs a system check on your
+   device: connectivity, storage writability, viewport, clock
+   synchronization with the server, and WebCrypto availability. If it
+   reports a failure (not a mere warning), tell the desk immediately — you
+   will be moved to a supported device or the venue's unsupported-device
+   table so a technical fault does not eat your time; offline escalation
+   procedures are documented for the organizers.
 
 ## 14. Privacy summary
 

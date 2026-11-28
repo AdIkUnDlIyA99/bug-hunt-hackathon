@@ -25,7 +25,7 @@ from app import (
     evaluator_level,  # noqa: F401  (registers the level evaluation handler)
     jobs,
 )
-from app.db import app_session
+from app.db import app_session, requeue_owned_leases
 from app.jobs import requeue_expired_leases
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -132,6 +132,13 @@ def _on_shutdown() -> None:
     log.info("worker shutting down: in-flight jobs at signal time: %d", _in_flight_count())
     try:
         with app_session() as s:
+            # Own leases first (REM-021/070, migration 0007): jobs this worker
+            # claimed and had not finished go straight back to the queue keyed on
+            # jobs.WORKER_ID recorded by claim_next, instead of idling until lease
+            # expiry. Then the crash-recovery sweep for any other expired lease.
+            own = requeue_owned_leases(s, jobs.WORKER_ID)
+            if own:
+                log.warning("requeued %d own lease(s) on shutdown", own)
             recovered = requeue_expired_leases(s)
         if recovered:
             log.warning("requeued %d lease(s) on shutdown", recovered)

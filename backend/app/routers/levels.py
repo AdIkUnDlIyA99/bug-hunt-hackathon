@@ -994,13 +994,11 @@ def repo_file(
 #                 schema; metadata is retained immutably after submit);
 #   * abandoned = staged but never submitted past the level window — must be
 #                 reaped by a cleanup job and the storage object deleted.
-# NOTE: the submission_artifacts.status CHECK constraint in migration 0003 only
-# allows ('staged','submitted'); adding 'abandoned'/'used' requires a migration
-# the orchestrator must own. Until then, abandoned staging is tracked via the
-# staged row + created_at and the cleanup job (also orchestrator-owned); the
-# code-side lifecycle is documented here. A staged-artifact GET/status/delete
-# endpoint surface and a per-participant/team quota check are likewise
-# orchestrator-owned follow-ups.
+# NOTE: migration 0008 (REM-015/025) widens the submission_artifacts.status
+# CHECK to ('staged','submitted','used','abandoned'), so the full lifecycle is
+# now representable. The staged row + created_at cleanup job, a
+# staged-artifact GET/status/delete endpoint surface and a per-participant/team
+# quota check remain orchestrator-owned follow-ups.
 # DEFERRED: migrate to S3-compatible private object storage with server-side
 # encryption, lifecycle cleanup and content-hash verification; keep object keys
 # non-public. This is a v2 migration, not implemented here. (F-ARA-05 /

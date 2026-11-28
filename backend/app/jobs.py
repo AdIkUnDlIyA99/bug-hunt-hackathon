@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import traceback
 from datetime import UTC, datetime, timedelta
 
@@ -19,6 +20,12 @@ from sqlalchemy.orm import Session
 from .db import app_session, uuid7
 
 RETRY_BACKOFF_S = [10, 60, 300, 900]
+
+# REM-021/070: stable worker identity for lease ownership (migration 0007).
+# hostname:pid is unique per process on one host and readable in logs; jobs
+# claimed by this process record it so graceful shutdown can requeue exactly
+# this worker's still-running leases (db.requeue_owned_leases).
+WORKER_ID = f"{os.uname().nodename}:{os.getpid()}"
 
 
 def enqueue(session: Session, kind: str, payload: dict, *, max_attempts: int = 5) -> str:
@@ -41,7 +48,7 @@ def enqueue(session: Session, kind: str, payload: dict, *, max_attempts: int = 5
 def claim_next(session: Session, *, lease_s: int = 120, kinds: list[str] | None = None) -> dict | None:
     now = datetime.now(UTC)
     kind_filter = "AND kind = ANY(:kinds)" if kinds else ""
-    params: dict = {"now": now, "lease": lease_s}
+    params: dict = {"now": now, "lease": lease_s, "worker": WORKER_ID}
     if kinds:
         params["kinds"] = kinds
     row = (
@@ -49,7 +56,10 @@ def claim_next(session: Session, *, lease_s: int = 120, kinds: list[str] | None 
             text(
                 # The only dynamic SQL fragment is one of two fixed literals
                 # ("AND kind = ANY(:kinds)" or ""); every value crosses only as a bind parameter.
-                "UPDATE app.jobs SET status='running', lease_until = :lease, attempts = attempts + 1, updated_at = :now "  # nosec B608
+                # lease_owner (REM-021/070, migration 0007) records this worker as the
+                # lease holder so shutdown can requeue exactly its own running jobs.
+                "UPDATE app.jobs SET status='running', lease_until = :lease, lease_owner = :worker, "
+                "attempts = attempts + 1, updated_at = :now "  # nosec B608
                 "WHERE id = (SELECT id FROM app.jobs WHERE status='queued' AND run_after <= :now "
                 "AND (lease_until IS NULL OR lease_until < :now) "
                 + kind_filter
@@ -79,9 +89,10 @@ def claim_next_for_kind(session: Session, kind: str, *, lease_s: int = 120) -> d
 
 def complete(session: Session, job_id: str) -> None:
     # REM-070: status flip to 'done' clears lease_until, releasing the lease so
-    # requeue_expired_leases cannot reclaim a finished job.
+    # requeue_expired_leases cannot reclaim a finished job; lease_owner is
+    # cleared too (NULL when pending/done, per migration 0007).
     session.execute(
-        text("UPDATE app.jobs SET status='done', lease_until=NULL, updated_at=:now WHERE id=:id"),
+        text("UPDATE app.jobs SET status='done', lease_until=NULL, lease_owner=NULL, updated_at=:now WHERE id=:id"),
         {"now": datetime.now(UTC), "id": job_id},
     )
 
@@ -98,14 +109,16 @@ def fail(session: Session, job_id: str, error: str) -> None:
     attempts, max_attempts = int(row.attempts), int(row.max_attempts)
     if attempts >= max_attempts:
         session.execute(
-            text("UPDATE app.jobs SET status='dead', last_error=:e, lease_until=NULL, updated_at=:now WHERE id=:id"),
+            text(
+                "UPDATE app.jobs SET status='dead', last_error=:e, lease_until=NULL, lease_owner=NULL, updated_at=:now WHERE id=:id"
+            ),
             {"e": error[:2000], "now": datetime.now(UTC), "id": job_id},
         )
     else:
         backoff = RETRY_BACKOFF_S[min(attempts - 1, len(RETRY_BACKOFF_S) - 1)]
         session.execute(
             text(
-                "UPDATE app.jobs SET status='queued', last_error=:e, run_after=:ra, lease_until=NULL, updated_at=:now WHERE id=:id"
+                "UPDATE app.jobs SET status='queued', last_error=:e, run_after=:ra, lease_until=NULL, lease_owner=NULL, updated_at=:now WHERE id=:id"
             ),
             {
                 "e": error[:2000],
@@ -120,7 +133,7 @@ def requeue_expired_leases(session: Session) -> int:
     """Worker crash recovery: jobs whose lease expired go back to queued."""
     res = session.execute(
         text(
-            "UPDATE app.jobs SET status='queued', lease_until=NULL, updated_at=:now "
+            "UPDATE app.jobs SET status='queued', lease_until=NULL, lease_owner=NULL, updated_at=:now "
             "WHERE status='running' AND lease_until < :now"
         ),
         {"now": datetime.now(UTC)},

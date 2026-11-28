@@ -68,6 +68,15 @@ enforce the blocking ones).
     (`GET/PUT /v1/levels/{n}/draft`, artifacts, computed diff) is shipped.
 14. Email/invite delivery stays manual (organizer console), unchanged from
     v1.
+15. REM-064 (LOW, owner decision): public FAQ page, public status page,
+    accommodation form and certificates are not delivered. A dedicated
+    participant-support surface — FAQ topics (supported browsers/devices,
+    account access, offline/network drop, uploads, deadlines, appeals,
+    escalation), a public status/incident page, a self-service accommodation
+    request path, and participant certificates — does not exist; requests
+    today travel through the organizers (COMPETITION_RULES.md section 13).
+    Owner decision: mark which of these are mandatory before public launch;
+    each then needs an owner, URL, response process and retention policy.
 
 ## What was deliberately NOT built in this branch
 

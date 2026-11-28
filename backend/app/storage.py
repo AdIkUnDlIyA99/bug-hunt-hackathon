@@ -97,7 +97,10 @@ def inspect_zip(data: bytes) -> dict:
 
 
 # --- staged-artifact lifecycle transitions (REM-015 follow-up) -----------------
-# NOTE: CHECK constraint on app.submission_artifacts.status currently allows ('staged','submitted'); adding 'abandoned'/'used' needs a migration (orchestrator owns migrations).
+# NOTE: migration 0008 (REM-015/025) widens the CHECK on
+# app.submission_artifacts.status to ('staged','submitted','used','abandoned');
+# these helpers still write 'submitted' for the used/abandoned transitions so
+# the on-disk values stay valid for both the old and new constraint.
 
 
 def mark_staged(session: Session, artifact_id: str, owner_id: str) -> int:

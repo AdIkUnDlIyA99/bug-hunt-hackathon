@@ -564,6 +564,8 @@ class Job(AppBase):
     max_attempts: Mapped[int] = mapped_column(Integer, default=5, server_default=text("5"), nullable=False)
     run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # REM-021/070 (migration 0007): worker id holding the current lease; NULL when pending/done.
+    lease_owner: Mapped[str | None] = mapped_column(Text)
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = ts()
     updated_at: Mapped[datetime] = mapped_column(

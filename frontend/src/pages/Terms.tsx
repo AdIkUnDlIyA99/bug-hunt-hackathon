@@ -11,8 +11,9 @@ export default function Terms() {
 
       <Panel exhibit="EX-01" title="1. Accounts">
         <p>
-          Access to the console requires an account. On first sign-in with your email id, your account is created
-          automatically if it does not exist yet; if you are registered but have no password, the password you type
+          Access to the console requires an account, and accounts are created for you by the organizers (one login
+          per person; staff or participant role is set at registration by the organizers). If you are registered
+          but have no password, the password you type
           becomes your password. Accounts are personal: one person per account, no sharing, no transfer. You are
           responsible for activity performed with your credentials. The organizers may suspend or disqualify
           accounts that break these terms or the competition rules.

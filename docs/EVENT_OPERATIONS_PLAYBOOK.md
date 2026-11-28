@@ -48,6 +48,32 @@ process is running (`python worker.py`), confirm `/health` returns status ok
 with both databases up, confirm the venue LAN serves the platform and blocks
 the AI services per the participant AI policy, and print the join codes.
 
+## 1a. Pre-event system check on participant devices (REM-073)
+
+The participant side already ships a PreFlightCheck card
+(`frontend/src/pages/participant/PreFlightCheck.tsx`, implemented): it probes
+connectivity (browser online), storage writability (localStorage and IndexedDB
+for workspace drafts), minimum viewport width (warn-only), clock skew versus
+the server's `server_time` from `/v1/state` (warn past 120 s), and WebCrypto
+availability. Results render as PASS / WARN / FAIL with a "safe to enter"
+summary; only hard capability loss (storage/crypto) or being offline is a
+FAIL, and warnings never block entry by themselves.
+
+Operator responsibilities before the event:
+
+- Rehearse this checklist on participant-grade devices and networks (the kind
+  participants will actually bring, on the venue LAN) at least once before
+  T-3, alongside the dry-run readiness item, so the checks pass on devices of
+  the same class as the fleet.
+- Have the fallback procedure documented at the desk for a FAIL or repeated
+  WARN: move the participant to the **unsupported-device table** (a spare
+  laptop or shared machine with a supported browser), or escalate offline
+  (paper fallback / manual receipt per section 7 procedures) if the venue
+  network itself is the problem (TIM-13/TIM-15).
+- A FAIL state (blocked storage, missing WebCrypto, offline) means the
+  participant cannot draft or submit on that device; do not wave it through
+  a timed level — swap the device or browser before the level opens.
+
 ## 2. Reason codes
 
 Stage control requires a reason string on every action and the API rejects
@@ -99,10 +125,12 @@ one of them writes an audit entry.
 5. Verify audit chain health: Operations > Audit > Verify chain must report
    "Hash chain intact". A broken chain before doors is a stop-and-investigate
    condition.
-6. Confirm accounts and invites: participants appear under the event with
-   activated true; lost invites get reissued with `POST
-   /v1/admin/events/{event_id}/invites` (single use, 48 hour expiry; the raw
-   token is returned to the console for hand delivery or club email).
+6. Confirm accounts and passwords: participants appear under the event
+   attached to their teams (created via `POST /v1/admin/events/{event_id}/participants`);
+   every participant must have an admin-assigned password (`POST
+   /v1/admin/users/{user_id}/password-reset`, step-up required) — a
+   passwordless participant cannot sign in (REM-004). There are no invite
+   tokens to reissue; a lost password mid-event is reset the same way.
 
 ## 4. Launch sequence (doors to first submission)
 
@@ -257,8 +285,10 @@ team; the audit log and request ids are your friends. 2) Preserve evidence:
 exports (submissions, ledger) and the audit chain verify result. 3) Do not
 announce anything naming a team. 4) The organizers decide per the rules;
 account disqualification is applied by the platform admin directly on the
-account status (the login path then refuses the account with a
-contact-the-organizers message); record the decision and its reason in the
+account (revoke the account's sessions and refresh tokens, or reset its
+password to a locked value so the login path refuses the account with a
+contact-the-organizers message; there is no account status column after
+migration 0006); record the decision and its reason in the
 audit trail. Note for the post-event retro: v1 has no dedicated
 disqualification endpoint, so treat this as a manual, witnessed, two-person
 operation.
@@ -270,14 +300,14 @@ per round, 20 second cooldown) and visible to participants in `/v1/config`;
 explain rather than override. Real evaluation interference goes through the
 review queue, not cap changes.
 
-### 7.7 Lost invite or locked account
+### 7.7 Forgotten password or locked account
 
-Reissue the invite (section 3 item 6). For a forgotten password mid-event,
-the reset flow creates a hashed, single-use, 30 minute token; v1 has no mail
-provider, so the token surfaces through the organizer console path and dev
-logs (see `backend/app/routers/auth.py`, reset request); deliver it
-personally and have the person change the password immediately. Password
-reset revokes all sessions and bumps the token version (ATH-03).
+For a forgotten password mid-event (there are no invites to reissue in this
+platform), reset it through the admin console: `POST /v1/admin/users/{user_id}/password-reset`
+(admin + step-up) assigns a new password directly — no reset token is
+created or emailed. Deliver the new credential personally (event desk,
+witnessed) and have the person sign in immediately. Password reset revokes
+all sessions and bumps the token version (ATH-03).
 
 ## 8. Finalize sequence (end to release)
 
@@ -349,5 +379,6 @@ reset revokes all sessions and bumps the token version (ATH-03).
 | Exports | GET /v1/admin/events/{id}/export/{results,submissions,ledger} |
 | Disputes | GET /v1/admin/disputes, POST /v1/admin/disputes/{id}/resolve |
 | Manual adjustment | POST /v1/admin/adjustments (admin role) |
-| Invites | POST /v1/admin/events/{id}/invites |
+| Participants | POST /v1/admin/events/{id}/participants |
+| Password reset | POST /v1/admin/users/{id}/password-reset (step-up) |
 | Test results | POST /v1/admin/challenges/{id}/ground-truth/test-results (step-up) |

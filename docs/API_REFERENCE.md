@@ -27,7 +27,7 @@ Idempotency: `POST /v1/submissions` requires an `Idempotency-Key` header (8..80 
 
 | Method, path | Role | Limits / notes | Body | Response, errors |
 | --- | --- | --- | --- | --- |
-| POST `/v1/auth/login` | anon | 20/min per IP + 10/min per email; password min 12 chars | `{email, password}` | Only admin-registered accounts can sign in. Unknown emails and wrong passwords return generic 401 `AUTH_INVALID_CREDENTIALS`. Only a passwordless participant who already has a team membership may claim an initial password at first sign-in. Staff accounts are created with an administrator-assigned password. This event deliberately does not verify mailbox ownership before a participant's first password claim. Success sets the HttpOnly refresh cookie and returns the access token and user. AUTH-10 reclaims zombie sessions and evicts the oldest live session at the cap. |
+| POST `/v1/auth/login` | anon | 20/min per IP + 10/min per email; password min 12 chars | `{email, password}` | Only admin-registered accounts can sign in. Unknown emails and wrong passwords return generic 401 `AUTH_INVALID_CREDENTIALS`. There is no self-service first-password claim: a passwordless participant (NULL `password_hash`) receives the same generic 401, and the initial password is assigned by an admin via `POST /v1/admin/users/{id}/password-reset` (REM-004). Staff accounts are created with an administrator-assigned password. Success sets the HttpOnly refresh cookie and returns the access token and user. AUTH-10 reclaims zombie sessions and evicts the oldest live session at the cap. |
 | POST `/v1/auth/refresh` | cookie | CSRF: `Origin` must equal an allow-listed origin AND header `X-BHCTF-Client` must be present (NET-05) | none | `{access_token, expires_at, server_time}`; rotates the refresh family. Reuse of a rotated token within 10 s grace returns the same successor (AUTH-04); reuse outside grace revokes the whole family and session. Errors: 403 `AUTH_FORBIDDEN` (bad Origin/header), 401 `AUTH_SESSION_REVOKED` |
 | POST `/v1/auth/logout` | any | bearer required | none | `{ok:true}`; revokes all refresh tokens and the session, clears cookie |
 | POST `/v1/auth/register` | admin + step-up | Staff account creation; the password is assigned by the administrator, not claimed by the staff member. | `{email, name, role: reviewer|organizer|admin, password (min 12)}` | 201 `{ok, email, role, message, password_setup_required:false}`. Participant accounts are created by `POST /v1/admin/events/{id}/participants`.
@@ -155,7 +155,7 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 | POST `/v1/admin/adjustments` | admin + step-up | `{stage_id, team_id, points (nonzero, +/-10000 max), reason<=1000}` -> `MANUAL` ledger adjustment; stage and team must belong to the same event; audit scope `scoring` |
 | GET `/v1/admin/system/health` | organizer | DB probes, job counts by status, oldest queued age, profile, kill switches |
 
-**Event account policy:** There are no public account-activation or self-service password-reset endpoints. All accounts are created by administrators. Participant registration is event/team-scoped through the admin endpoint above; global `/auth/register` is limited to staff roles and requires an administrator-assigned password plus step-up. Only a participant with an existing team membership and no password can choose an initial password on first sign-in. Mailbox ownership is intentionally not verified for this participant first-password claim; registered participant email addresses must be distributed through a controlled channel. Staff passwords are always administrator-assigned. Unknown emails, passwordless staff accounts and participants without team membership receive the same generic invalid-credentials response as incorrect passwords. No invite tokens, activation links, account lifecycle status or public reset tokens are used. Migrations `0005_remove_legacy_account_tokens.sql` and `0006_remove_account_status.sql` remove the old token stores and account status. Participant registration, team creation, team moves/removal and password reset are admin-only and require step-up confirmation. Passwords are delivered in person or through an organization-approved authenticated one-to-one channel, never by email or public/team/event chat. The Setup & scoring page also exposes stage and team creation, configuration revision history/editing, event-scoped time adjustment, and admin-only step-up score adjustments.
+**Event account policy:** There is a single merged account per person (one login; staff vs participant is decided by the role assigned at registration, never by a separate account or invite). There are no public account-activation or self-service password-reset endpoints. All accounts are created by administrators. Participant registration is event/team-scoped through the admin endpoint above; global `/auth/register` is limited to staff roles and requires an administrator-assigned password plus step-up. There is no self-service first-password claim: a passwordless participant receives the same generic invalid-credentials response as an unknown email, and the initial password is admin-assigned through `POST /v1/admin/users/{user_id}/password-reset` (REM-004). Staff passwords are always administrator-assigned. Unknown emails, passwordless accounts and participants without team membership receive the same generic invalid-credentials response as incorrect passwords. No invite tokens, activation links, account lifecycle status or public reset tokens are used. Migrations `0005_remove_legacy_account_tokens.sql` and `0006_remove_account_status.sql` remove the old token stores and account status. Participant registration, team creation, team moves/removal and password reset are admin-only and require step-up confirmation. Passwords are delivered in person or through an organization-approved authenticated one-to-one channel, never by email or public/team/event chat. The Setup & scoring page also exposes stage and team creation, configuration revision history/editing, event-scoped time adjustment, and admin-only step-up score adjustments.
 
 ## 9. Error codes (catalog)
 
@@ -203,3 +203,25 @@ binding or a server-computed draft diff) into the existing `app.submissions`
 table; evaluation runs through the `evaluate_level_submission` job and the
 same append-only ledger. The v1 `/v1/submissions` surface is unchanged and
 the single-stage endpoints ignore `kind='level'` stages explicitly.
+
+## REM-052 — Drift status (2026-11-28)
+
+Runtime behavior that has drifted from earlier reference material, recorded
+here so integrators use the current shapes (REM-052):
+
+- `GET /v1/team/score` returns `{released: bool, ...}` where the top-level
+  `total`/`points` (and per-level `total`/`points`/`score`) are nullable:
+  they are `null` until the corresponding stage's feedback is released
+  (REM-009 redaction), not zero.
+- The review queue, announcements, and several admin lists (events,
+  participants, audit entries, disputes) now return
+  `{items..., next_cursor, total}` cursor-paginated envelopes instead of
+  plain arrays.
+- `GET /v1/results/{stage_id}` includes `rank` (REM-049: own-team rank among
+  released stage totals).
+- `/v1/state`, `/v1/config` and the leaderboard support ETag/`If-None-Match`
+  conditional requests: an unchanged payload short-circuits to `304` with an
+  empty body (REM-055).
+- A minimum-client-version gate exists at app startup: requests carrying a
+  `X-Client-Version` header below `minimum_client_version` (config) are
+  rejected before routing (REM-075).

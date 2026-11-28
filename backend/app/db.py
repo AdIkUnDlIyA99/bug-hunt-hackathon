@@ -132,11 +132,14 @@ def requeue_owned_leases(session: Session, worker_id: str) -> int:
     claimed but could not finish are released immediately instead of idling
     until lease expiry; retries are safe because job handlers are idempotent
     (REM-053). Column names follow the repo schema ('queued', lease_until).
-    Selectivity requires a lease_owner column recorded by claim_next (jobs.py);
-    until that migration lands this matches nothing rather than misfiring.
+    Selectivity is the lease_owner column recorded by claim_next (jobs.py);
+    migration 0007 (REM-021/070) adds it.
     """
     res = session.execute(
-        text("UPDATE app.jobs SET status='queued', lease_until=NULL WHERE lease_owner=:w AND status='running'"),
+        text(
+            "UPDATE app.jobs SET status='queued', lease_until=NULL, lease_owner=NULL, updated_at=now() "
+            "WHERE lease_owner=:w AND status='running'"
+        ),
         {"w": worker_id},
     )
     return res.rowcount or 0
