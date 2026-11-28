@@ -229,7 +229,12 @@ export interface ResultEntry {
 export interface ResultsResponse {
   released: boolean
   message?: string
-  total?: number
+  /** Team's rank among ranked teams; present once released (REM-049). */
+  rank?: number | null
+  /** Number of teams on the released board, when the server ships it. */
+  total_teams?: number | null
+  /** Null while unreleased (pre-release payloads carry null totals). */
+  total?: number | null
   by_component?: Record<string, number>
   penalties?: number
   entries?: ResultEntry[]

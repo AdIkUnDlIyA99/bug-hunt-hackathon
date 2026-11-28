@@ -220,7 +220,7 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
   const [busy, setBusy] = useState(false)
   const [reasons, setReasons] = useState<Record<string, string>>({})
   const [extendSeconds, setExtendSeconds] = useState<Record<string, string>>({})
-  const [announce, setAnnounce] = useState({ severity: 'info', body: '' })
+  const [announce, setAnnounce] = useState({ severity: 'info', audience: 'all', body: '' })
   const [announceDone, setAnnounceDone] = useState<string | null>(null)
 
   async function stageAction(stageId: string, action: string) {
@@ -277,11 +277,14 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
     setError(null)
     setAnnounceDone(null)
     try {
+      // TODO(REM-027 backend follow-up): AnnouncementIn (admin.py) has no
+      // `audience` field yet, so this selector is inert until the write side
+      // accepts it (DB column + GET filter already exist; default 'all').
       await api<{ ok: boolean }>(`/v1/admin/events/${eventId}/announcements`, {
         method: 'POST',
-        body: { severity: announce.severity, body: announce.body.trim() },
+        body: { severity: announce.severity, body: announce.body.trim(), audience: announce.audience },
       })
-      setAnnounce({ severity: 'info', body: '' })
+      setAnnounce({ severity: 'info', audience: 'all', body: '' })
       setAnnounceDone('Announcement published to every signed-in console.')
     } catch (err) {
       setError(adminErrorText(err))
@@ -405,7 +408,7 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
                           value={extendSeconds[st.id] ?? ''}
                           onChange={(e) => setExtendSeconds((s) => ({ ...s, [st.id]: e.target.value }))}
                         />
-                        <Button size="sm" disabled={busy || !reasonOk || !extendSeconds[st.id]} onClick={() => void extendStage(st.id)}>
+                        <Button size="sm" disabled={busy || !reasonOk || !extendSeconds[st.id]} onClick={() => void extendStage(st.id)} ariaLabel={`Extend stage ${st.name} by ${extendSeconds[st.id] || 0} seconds`}>
                           Extend
                         </Button>
                       </span>
@@ -430,13 +433,22 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
 
       <Panel exhibit="EX-04" title="Announcement composer">
         <form onSubmit={postAnnouncement} className="stack" style={{ gap: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '160px 160px 1fr', gap: 12 }}>
             <Field label="Severity" htmlFor="ann-sev">
               <div className="select-wrap">
                 <select id="ann-sev" className="select" value={announce.severity} onChange={(e) => setAnnounce({ ...announce, severity: e.target.value })}>
                   <option value="info">info</option>
                   <option value="warning">warning</option>
                   <option value="critical">critical</option>
+                </select>
+              </div>
+            </Field>
+            <Field label="Audience" htmlFor="ann-audience" hint="Read side filters by audience (REM-034).">
+              <div className="select-wrap">
+                <select id="ann-audience" className="select" value={announce.audience} onChange={(e) => setAnnounce({ ...announce, audience: e.target.value })}>
+                  <option value="all">all</option>
+                  <option value="participants">participants</option>
+                  <option value="staff">staff</option>
                 </select>
               </div>
             </Field>
