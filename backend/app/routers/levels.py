@@ -156,7 +156,7 @@ def _safe_repo_path(path: str | None) -> str:
         if seg == "..":
             raise ApiError("PATH_INVALID")
         if seg == "":
-            # empty segment from a leading/double slash — treat as invalid
+            # empty segment from a leading/double slash: treat as invalid
             raise ApiError("PATH_INVALID")
         if "\\" in seg:
             raise ApiError("PATH_INVALID")
@@ -992,7 +992,7 @@ def repo_file(
 #                 state in which a participant may delete/replace it);
 #   * used      = bound to a submission (status='submitted' in the current
 #                 schema; metadata is retained immutably after submit);
-#   * abandoned = staged but never submitted past the level window — must be
+#   * abandoned = staged but never submitted past the level window: must be
 #                 reaped by a cleanup job and the storage object deleted.
 # NOTE: migration 0008 (REM-015/025) widens the submission_artifacts.status
 # CHECK to ('staged','submitted','used','abandoned'), so the full lifecycle is

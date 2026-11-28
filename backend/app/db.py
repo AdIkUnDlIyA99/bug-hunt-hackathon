@@ -9,7 +9,7 @@ Two SQLAlchemy engines model the trust boundary from the architecture (§9.2):
 
 REM-002 WARNING: ``gt_engine``/``gt_session`` are ONLY for evaluator and
 ground-truth paths (job handlers reading gt.gt_*). The ``app_api`` role must
-NEVER read the gt schema — tests/test_gt_isolation.py connects with the real
+NEVER read the gt schema - tests/test_gt_isolation.py connects with the real
 app_api role and asserts that reading gt raises a permission error. Do NOT
 import ``gt_session`` from participant-facing routers; the full fix (separate
 participant/admin services without the GT credential) is tracked in REM-002.

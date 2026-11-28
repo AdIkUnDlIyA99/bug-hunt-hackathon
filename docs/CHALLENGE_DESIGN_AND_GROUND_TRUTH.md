@@ -4,8 +4,8 @@ Status: describes the implementation as of 2026-11-22
 
 > **Warning (REM-047): fixtures, not product code.** `challenge-app/` and
 > `challenge-app-option-b/` are deployment artifacts (the packaged challenge
-> participants receive), not platform product code. Any change there — even a
-> one-line "fix" — changes what participants see and what the ground truth
+> participants receive), not platform product code. Any change there - even a
+> one-line "fix" - changes what participants see and what the ground truth
 > scores against, and needs owner sign-off before it is made.
 
 RESTRICTED: organizer material. This document restates contents of
@@ -321,7 +321,7 @@ runner (ADR-010) and is a P2 item; the runner switch ships disabled.
   the stage releases feedback, at which point participants see matched bug
   codes and points for their own submissions only.
 
-## REM-047 — Open items in the challenge fixture
+## REM-047: Open items in the challenge fixture
 
 Audit finding REM-047 (F-SEC-12/F-SEC-13, 2026-11-28, needs owner decision)
 records two deviations between the shipped fixtures and this catalogue:

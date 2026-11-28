@@ -14,7 +14,7 @@ interface AuthContextValue {
   /** loading = session restore in flight; authed = signed in; anon = signed out */
   status: 'loading' | 'authed' | 'anon'
   /**
-   * REM-033: true after this session was revoked out from under this tab —
+   * REM-033: true after this session was revoked out from under this tab -
    * either a 401 AUTH_SESSION_REVOKED on any request, or a revocation
    * broadcast from another tab. The authenticated state is cleared when it
    * flips; pages (e.g. Account.tsx, owned separately) read this flag from

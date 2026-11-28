@@ -38,7 +38,7 @@ Steps:
 6. Verify:
    - `curl http://127.0.0.1:8100/health` must show `database_app: up` and `database_gt: up`.
    - `python scripts/e2e_journey.py` must exit 0 (46 checks).
-   - `cd backend && python -m pytest` must complete successfully against PostgreSQL. At the 2026-11-28 review snapshot, 81 tests were collected; collection is not a passing test run.
+   - `cd backend && python -m pytest` must complete successfully against PostgreSQL. At the 2026-11-28 merge snapshot the suite collects 91 tests and all 91 pass against a local PostgreSQL 17 cluster.
 
 Environment variables (all optional in dev, see `backend/app/config.py`):
 
@@ -85,25 +85,34 @@ Procedure:
 
 ## Upgrade ordering for the account-policy migrations
 
-For releases that apply migrations 0005 or 0006, do not run the old application against the new schema:
+For releases that apply migrations 0005, 0006 or 0007, stop the old
+application before migrating. 0005 breaks only the invite/reset routes it
+removes, but 0006 and 0007 drop `app.users.status` and `app.teams.status`,
+which the pre-delta build SELECTs on authenticated routes (every authenticated
+request reads `users.status`), so a running old build 500s across the API, not
+just on removed routes, until the new build is up.
 
 1. Stop the old API and worker processes.
 2. Apply database migrations with `scripts/migrate.sh`.
 3. Start the application build that no longer references invite/password-reset tables or `app.users.status`.
+4. Migrations 0008 through 0010 (jobs lease owner, artifact status check,
+   feature flags table) are additive: they add a nullable column, relax a
+   CHECK and create a new table, so they apply live on a running new build
+   without the stop-first requirement above.
 4. Verify `/health`, sign in with one participant and one staff test account, and run the PostgreSQL-backed test suite before reopening the event.
 
 ## Event-specific account lifecycle
 
 - Participant accounts are created only by an administrator from Admin > Participants. Registration requires a registered email address, participant name and event team.
 - No invitation token or activation URL is generated. The public `POST /v1/auth/activate` route is not registered for this event.
-- On sign-in, the server checks the email against registered accounts. There is no self-service first-password claim: a passwordless participant (no admin-assigned password yet) receives the same generic invalid-credentials response as an unknown email (REM-004). Staff accounts must have an administrator-assigned password.
+- On first sign-in, the server checks the email against registered accounts. Only a passwordless participant who already belongs to a team may set an initial password. Staff accounts must have an administrator-assigned password. Unknown emails, passwordless staff and participants without team membership receive the generic invalid-credentials response. (REM-004's stricter no-claim proposal was superseded by this owner-chosen policy, PR 59/60 lineage.)
 - Password recovery is not self-service. Only an administrator can reset another account's password after fresh step-up confirmation (`POST /v1/admin/users/{user_id}/password-reset`); this is also how a participant's initial password is assigned. The reset revokes the target account's sessions and refresh tokens. Deliver the password in person or through an organization-approved authenticated one-to-one channel; never use email, public/team chat, event chat, tickets, or logs.
 - Legacy invite and public reset-token tables are dropped by migration `0005_remove_legacy_account_tokens.sql`. Account lifecycle status is removed by migration `0006_remove_account_status.sql`; disabled/disqualified legacy users have memberships detached, password hashes cleared and sessions revoked before the column is dropped. User rows remain for scoring/audit foreign-key history.
 
 ## Worker lifecycle (REM-052 note)
 
 - Worker leader election: the deadline auto-submit scan is guarded by a session-level `pg_try_advisory_lock` on a fixed key (REM-021), so with N workers running only the elected leader runs the singleton scan; the others skip it. No external scheduler is required.
-- Graceful shutdown drain: on SIGTERM/SIGINT the worker stops claiming new jobs, lets in-flight work finish (REM-070), requeues its own still-running leases once (`db.requeue_owned_leases`, keyed on the `lease_owner` column set by `jobs.claim_next` — migration 0007), then exits cleanly. Use a normal `SIGTERM` when restarting the worker under systemd (`TimeoutStopSec` should exceed the longest job).
+- Graceful shutdown drain: on SIGTERM/SIGINT the worker stops claiming new jobs, lets in-flight work finish (REM-070), requeues its own still-running leases once (`db.requeue_owned_leases`, keyed on the `lease_owner` column set by `jobs.claim_next` - migration 0007), then exits cleanly. Use a normal `SIGTERM` when restarting the worker under systemd (`TimeoutStopSec` should exceed the longest job).
 - GT credential boundary (REM-002): running pre-split (API and worker on the same host with GT credentials) must be explicitly acknowledged with `EVALUATOR_SPLIT=1` in the environment; otherwise startup refuses. See `docs/SECURITY_ARCHITECTURE.md` section 13.
 
 ## 3. Event-day launch sequence

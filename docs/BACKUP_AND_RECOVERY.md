@@ -109,7 +109,7 @@ The audit chain is tamper-evident only up to the last externally anchored checkp
 - The external checkpoint bounds how far back tampering can hide.
 - This export job does not exist yet; it is a pre-event deliverable, not a v1 capability.
 
-## REM-018/019 — Open backup items
+## REM-018/019: Open backup items
 
 Audit remediation REM-018/019 (audit findings F-CKLB-02/F-ARB-07 and F-ARB-02/F-CKLB-04, 2026-11-28) confirms the gaps above are still open:
 
@@ -117,7 +117,7 @@ Audit remediation REM-018/019 (audit findings F-CKLB-02/F-ARB-07 and F-ARB-02/F-
 - **Base backups + WAL archiving are NOT automated.** Section 3 still holds: no scheduled base-backup job, no WAL archive configuration, no automated backup of any kind exists in the repository.
 - **Restore rehearsal not yet measured.** Section 5 still says UNRUN: no timed restore drill has been executed, so RTO and RPO are unknown and must not be claimed.
 
-### Operator runbook — commands still to execute
+### Operator runbook: commands still to execute
 
 The following is the checklist an operator must run (or automate) to close REM-018/019. Paths marked `<...>` are placeholders to be filled with the event's actual values; none of these commands has been rehearsed yet.
 

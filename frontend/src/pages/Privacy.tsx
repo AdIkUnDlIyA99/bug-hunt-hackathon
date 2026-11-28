@@ -70,7 +70,7 @@ export default function Privacy() {
         <p>
           The report form you are writing is persisted locally in your browser's IndexedDB and synced as a
           server-side draft so you can continue after a refresh or a device change. Drafts hold only your report
-          text and form choices — no credentials and no answer keys are stored locally on your device.
+          text and form choices - no credentials and no answer keys are stored locally on your device.
         </p>
         <p className="muted small">
           Data subject requests (access, correction, deletion, objection): contact the organizers through the published coordinator contact in the footer.

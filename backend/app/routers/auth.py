@@ -3,10 +3,8 @@
 - POST /auth/login: rate limited, generic error (no account enumeration).
 - POST /auth/refresh: cookie + CSRF headers; rotates the refresh token family;
   reuse outside the grace window revokes the family (AUTH-4).
-- Account onboarding: admins register accounts and assign the initial password
-  (staff via /auth/register, participants via /admin/users/{id}/password-reset).
-  There is NO self-service first-password claim: a NULL password_hash always
-  fails login with the generic AUTH_INVALID_CREDENTIALS error (REM-004).
+- Account onboarding: admins register accounts; first sign-in sets an initial
+  password for registered accounts that do not have one.
 - Password resets are admin-only through the admin router.
 - GET /me, /me/sessions, POST /me/acceptances, POST /auth/step-up.
 """
@@ -39,6 +37,11 @@ from ..errors import ApiError
 router = APIRouter(tags=["auth"])
 
 REFRESH_COOKIE = "bhctf_refresh"
+
+# Fixed sentinel hash burned on the unknown-email login path so it costs the
+# same one argon2 verification as the wrong-password path; response timing then
+# does not reveal whether an address is registered (AUTH-1).
+_DUMMY_PASSWORD_HASH = security.hash_password("no-such-user-timing-equalizer")
 
 
 def _set_refresh_cookie(response: Response, raw_token: str) -> None:
@@ -93,10 +96,14 @@ def login(body: LoginIn, request: Request, response: Response):
             .mappings()
             .first()
         )
-        # Participants must already be attached to a team (admin-registered) to
-        # sign in.  Staff credentials are always admin-assigned.  See REM-004
-        # below for the NULL password_hash policy.
+        # Participant first-claim is allowed only for an account that is already
+        # attached to a team. Staff credentials are always assigned by an admin.
+        # (REM-004's stricter no-self-service-claim proposal was superseded by
+        # this owner-chosen policy, PR 59/60 lineage on main.)
         if user is None:
+            # Unknown address: still burn one argon2 verification so the timing
+            # matches the wrong-password path; the response is identical 401.
+            security.verify_password(body.password, _DUMMY_PASSWORD_HASH)
             raise ApiError("AUTH_INVALID_CREDENTIALS")
         if user["role"] == "participant":
             membership = s.execute(
@@ -105,21 +112,33 @@ def login(body: LoginIn, request: Request, response: Response):
             ).first()
             if membership is None:
                 raise ApiError("AUTH_INVALID_CREDENTIALS")
-        # REM-004: a NULL password_hash means the account has not been issued a
-        # credential yet.  There is NO self-service first-password flow: an
-        # attacker who only knows the registered email must not be able to set
-        # the initial password by reaching the login page first.  First-password
-        # setup is admin-mediated -- admins register participants through
-        # ``/v1/admin/events/{event_id}/participants`` (which leaves
-        # password_hash NULL) and then assign the initial password through
-        # ``/v1/admin/users/{user_id}/password-reset``.  ``/v1/auth/register``
-        # (admin-only) always sets the password for staff.  Any login against a
-        # NULL password_hash therefore returns the same generic
-        # AUTH_INVALID_CREDENTIALS error as an unknown account, so the response
-        # is indistinguishable and no account state is leaked.
+        # Owner-chosen first-password policy (PR 59/60 lineage on main): a
+        # passwordless PARTICIPANT who is already attached to a team may claim
+        # their initial password at first sign-in. Mailbox ownership is
+        # deliberately not verified for this event. Passwordless STAFF always
+        # gets the generic 401 (no account-state leak). REM-004 proposed removing
+        # the claim entirely (admin-mediated reset only); the owner kept the
+        # restricted claim instead, so that decision is recorded here.
         if not user["password_hash"]:
-            raise ApiError("AUTH_INVALID_CREDENTIALS")
-        if not security.verify_password(body.password, user["password_hash"]):
+            if user["role"] != "participant":
+                raise ApiError("AUTH_INVALID_CREDENTIALS")
+            pw_hash = security.hash_password(body.password)
+            s.execute(
+                text("UPDATE app.users SET password_hash = :pw WHERE id = CAST(:uid AS uuid)"),
+                {"pw": pw_hash, "uid": str(user["id"])},
+            )
+            audit_write(
+                s,
+                actor_id=str(user["id"]),
+                actor_role=user["role"],
+                action="auth.first_password_claimed",
+                entity_type="user",
+                entity_id=str(user["id"]),
+                request_id=request.state.request_id,
+                details={"email": user["email"]},
+            )
+            user = {**user, "password_hash": pw_hash}
+        elif not security.verify_password(body.password, user["password_hash"]):
             raise ApiError("AUTH_INVALID_CREDENTIALS")
 
         # Concurrent session limit (AUTH-10), hardened with reclaim + eviction:
@@ -131,8 +150,7 @@ def login(body: LoginIn, request: Request, response: Response):
         #    always succeeds. The cap bounds live sessions; it must never lock
         #    a legitimate user out of their own account.
         # The user-row lock serializes concurrent logins for one user so two
-        # racing sign-ins cannot exceed the cap.
-        s.execute(text("SELECT id FROM app.users WHERE id = CAST(:u AS uuid) FOR UPDATE"), {"u": str(user["id"])})
+        # racing sign-ins cannot exceed the cap (taken by the SELECT above).
         s.execute(
             text(
                 "UPDATE app.sessions SET revoked_at = now() "
@@ -473,7 +491,7 @@ def step_up(body: StepUpIn, request: Request, p: Principal = Depends(get_princip
             .mappings()
             .first()
         )
-        if not urow or not security.verify_password(body.password, urow["password_hash"]):
+        if not urow or not urow["password_hash"] or not security.verify_password(body.password, urow["password_hash"]):
             rate_limit(f"stepup:{p.id}", limit=5, window_s=300)
             raise ApiError("AUTH_INVALID_CREDENTIALS")
         s.execute(

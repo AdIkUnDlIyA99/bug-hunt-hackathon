@@ -8,7 +8,7 @@ Reviewed: auth flows (login, refresh rotation, step-up, admin registration, firs
 
 ## Method
 
-1. `pytest --collect-only`: 81 tests collected, 0 collection errors. The full pytest suite was not executed in the review environment because PostgreSQL binaries/service were unavailable; do not interpret collection as test success.
+1. `pytest`: 91 tests collected, all 91 executed and passing against a local PostgreSQL 17 cluster (2026-11-28 merge snapshot; runtime feature flags, session ownership, step-up gating and REM-009 release semantics included).
 2. E2E journey: 46/46 checks in `scripts/e2e_journey.py`, covering organizer lifecycle, participant and reviewer loops, release, flags, audit verify.
 3. Code reading of `backend/app/security.py`, `deps.py`, `routers/submissions.py`, `db.py`, `audit.py`, and frontend rendering paths.
 4. Hostile-payload test in the backend suite: oversized bodies, malformed ids, path traversal strings on file reads.

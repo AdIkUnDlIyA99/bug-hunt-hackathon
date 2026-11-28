@@ -72,7 +72,7 @@ Operator responsibilities before the event:
   network itself is the problem (TIM-13/TIM-15).
 - A FAIL state (blocked storage, missing WebCrypto, offline) means the
   participant cannot draft or submit on that device; do not wave it through
-  a timed level — swap the device or browser before the level opens.
+  a timed level - swap the device or browser before the level opens.
 
 ## 2. Reason codes
 
@@ -126,11 +126,14 @@ one of them writes an audit entry.
    "Hash chain intact". A broken chain before doors is a stop-and-investigate
    condition.
 6. Confirm accounts and passwords: participants appear under the event
-   attached to their teams (created via `POST /v1/admin/events/{event_id}/participants`);
-   every participant must have an admin-assigned password (`POST
-   /v1/admin/users/{user_id}/password-reset`, step-up required) — a
-   passwordless participant cannot sign in (REM-004). There are no invite
-   tokens to reissue; a lost password mid-event is reset the same way.
+   attached to their teams (created via `POST /v1/admin/events/{event_id}/participants`).
+   Owner-chosen first-password policy (PR 59/60 lineage): a passwordless
+   participant who already belongs to a team claims their initial password at
+   first sign-in; mailbox ownership is deliberately not verified, so
+   registered participant emails must be distributed through a controlled
+   channel. Staff passwords are always admin-assigned. A lost password
+   mid-event is reset through `POST /v1/admin/users/{user_id}/password-reset`
+   (step-up required). There are no invite tokens to reissue.
 
 ## 4. Launch sequence (doors to first submission)
 
@@ -304,7 +307,7 @@ review queue, not cap changes.
 
 For a forgotten password mid-event (there are no invites to reissue in this
 platform), reset it through the admin console: `POST /v1/admin/users/{user_id}/password-reset`
-(admin + step-up) assigns a new password directly — no reset token is
+(admin + step-up) assigns a new password directly - no reset token is
 created or emailed. Deliver the new credential personally (event desk,
 witnessed) and have the person sign in immediately. Password reset revokes
 all sessions and bumps the token version (ATH-03).

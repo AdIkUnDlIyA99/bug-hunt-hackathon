@@ -61,7 +61,7 @@ Note: `config.py` shows `refresh_reuse_grace_s`, `access_token_ttl_s` (600), `re
 
 Kill switches are environment-level: set `runner_enabled=False`, `ai_assessment_enabled=False` (both already default), and, as a last resort, set the stage to paused from the admin API to freeze submissions while keeping read-only views. Process rollback is redeploying the previous release directory and, if the schema moved, applying the documented forward-fix path (migrations are forward-only; no destructive revert). Database recovery follows BACKUP_AND_RECOVERY.md (point-in-time from backups; restore rehearsal pre-requisite 5). Full incident steps, escalation order, and degradation ladder: DEPLOYMENT_RUNBOOK.md and EVENT_OPERATIONS_PLAYBOOK.md. Every rollback decision must leave an audit entry.
 
-## REM-020/035 — Evidence status
+## REM-020/035: Evidence status
 
 Audit remediation REM-020/035 (2026-11-28) records where this plan stands:
 

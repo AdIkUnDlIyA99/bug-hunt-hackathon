@@ -101,7 +101,7 @@ FILLED: club contact email].
 - Workspace drafts: the report form you are writing is persisted locally in
   your browser's IndexedDB and synced as a server-side draft so you can
   continue after a refresh or a device change. Drafts hold only your report
-  text and form choices — no credentials and no answer keys are stored
+  text and form choices - no credentials and no answer keys are stored
   locally on your device.
 - Corrections (for example a name typo) and any deletion question go to the
   coordinators at [TO BE FILLED: club contact email]. Data subject requests

@@ -165,7 +165,7 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
     """Transactional auto-submit for one participant. Returns the submission id
     or None when a concurrent writer (manual submit) won the race.
 
-    REM-053: idempotent under retries and duplicate scheduler runs — the
+    REM-053: idempotent under retries and duplicate scheduler runs - the
     pointer row is taken FOR UPDATE (flow.get_pointer_for_update), the
     submission carries a stable idempotency_key "auto-{submission_id}", and
     the award path in evaluator_level.py claims with ON CONFLICT so a retry

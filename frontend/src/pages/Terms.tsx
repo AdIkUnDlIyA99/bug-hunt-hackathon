@@ -65,7 +65,7 @@ export default function Terms() {
         </p>
         <p>
           The report form you are writing is persisted locally in your browser's IndexedDB and synced as a
-          server-side draft. Drafts hold only your report text and form choices — no credentials and no answer keys
+          server-side draft. Drafts hold only your report text and form choices - no credentials and no answer keys
           are stored locally on your device. Data subject requests (access, correction, deletion, objection) go to
           the organizers through the published coordinator contact in the footer.
         </p>

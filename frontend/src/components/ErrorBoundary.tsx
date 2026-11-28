@@ -1,7 +1,7 @@
 // Top-level React error boundary (REM-032): a rendering or event-handler
 // exception shows a readable recovery screen with an error digest instead of
-// a white page. The digest is a short stable hash of the error identity —
-// never the raw message or stack — so a report can be traced without leaking
+// a white page. The digest is a short stable hash of the error identity -
+// never the raw message or stack - so a report can be traced without leaking
 // participant content. The recovery path is a full page reload.
 
 import { Component } from 'react'

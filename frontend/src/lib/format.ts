@@ -6,7 +6,7 @@
 // carry the event timezone; only /v1/public/event (and admin event records)
 // do, so the fallback stays the documented default until that loads.
 //
-// REM-052: documented in docs/API_REFERENCE.md — keep in sync.
+// REM-052: documented in docs/API_REFERENCE.md - keep in sync.
 //
 // The zone label is the numeric UTC offset (e.g. GMT+5:30) rather than a
 // literal "IST", so DST-observing zones render their actual offset.

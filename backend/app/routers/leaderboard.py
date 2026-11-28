@@ -94,7 +94,7 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
         # REM-001: tenant-scoped stage lookup before any result read.
         require_stage_in_tenant(s, stage_id, p.tenant_id)
         # REM-009: results are score-bearing. Before the stage's feedback is
-        # released they must not be served at all — a 200 with released:false
+        # released they must not be served at all: a 200 with released:false
         # is a soft gate the client may ignore, so raise RELEASE_BLOCKED.
         if not _stage_feedback_released(s, stage_id):
             # MANUAL-REVALIDATION (REM-062): terminal-state/time semantics need contract tests.

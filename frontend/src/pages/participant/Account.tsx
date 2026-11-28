@@ -40,7 +40,7 @@ export default function Account() {
     <div className="stack-lg">
       {sessionRevoked && (
         <div className="banner banner-tone-danger" role="alert">
-          <span className="banner-title">Your session was revoked on another device — sign in again.</span>
+          <span className="banner-title">Your session was revoked on another device - sign in again.</span>
         </div>
       )}
       <header style={{ display: 'grid', gap: 8 }}>

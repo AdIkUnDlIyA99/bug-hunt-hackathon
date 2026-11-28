@@ -70,10 +70,10 @@ enforce the blocking ones).
     v1.
 15. REM-064 (LOW, owner decision): public FAQ page, public status page,
     accommodation form and certificates are not delivered. A dedicated
-    participant-support surface — FAQ topics (supported browsers/devices,
+    participant-support surface - FAQ topics (supported browsers/devices,
     account access, offline/network drop, uploads, deadlines, appeals,
     escalation), a public status/incident page, a self-service accommodation
-    request path, and participant certificates — does not exist; requests
+    request path, and participant certificates - does not exist; requests
     today travel through the organizers (COMPETITION_RULES.md section 13).
     Owner decision: mark which of these are mandatory before public launch;
     each then needs an owner, URL, response process and retention policy.
@@ -88,3 +88,49 @@ enforce the blocking ones).
 - No AI assessment integration (DEC-13 unchanged).
 - No new frontend implementation: the three concept PRs plus the rebuild-base
   PR cover frontend alternatives; merging one is an owner decision.
+
+## REM slice completion notes (2026-11-28 merge of fix/68-remaining-findings)
+
+16. REM-004 (HIGH, superseded by owner decision): the stricter proposal "no
+    self-service first-password claim at all, admin-mediated reset only" was
+    superseded by the owner-chosen policy merged from main (PR 59/60 lineage):
+    a passwordless participant who already has a team membership claims their
+    initial password at first sign-in; mailbox ownership is deliberately not
+    verified, so registered participant emails must be distributed through a
+    controlled channel. The REM-004 proposal, its tests and its doc wording
+    were reverted to the owner's version during the catch-up merge.
+17. REM-036 (MEDIUM, code slice shipped): runtime kill switches are the
+    `app.feature_flags` table (migration 0010) with a strict allow-list, a
+    fail-closed environment ceiling per flag, a 5-second per-process read
+    cache, staff view (`GET /v1/ops/flags`) and an admin + step-up + reason +
+    audited flip. Still open (owner/external): a telemetry flag (no /metrics
+    consumer exists yet), cross-process cache-invalidation events (TTL-based
+    propagation: API within 5 s, worker on its next cycle), and the operator
+    status/incident page (manual ops today).
+18. REM-003 (HIGH, v1 limitation stands): step-up remains a re-entered
+    password, now session-bound and re-verified server-side within a shared
+    300-second window (`deps.STEP_UP_WINDOW_S`). True MFA (WebAuthn/TOTP,
+    anti-replay, factor ids on the session), the separate admin origin behind
+    Cloudflare Access and staff-specific 60-minute refresh inactivity remain
+    the documented production path (ADR-008), not v1 scope.
+19. REM-044 (MEDIUM, code slice shipped): the admin anti-collusion scan
+    (`POST /v1/admin/integrity/scan`, step-up + audited, privacy-preserving
+    hashed-IP signals, "no data" where no signal exists) is the v1 slice.
+    Still open (owner decision): an `integrity_officer` role with scoped
+    permissions, immutable case records, a case console with two-officer
+    disqualification/reinstatement, and telemetry ingestion beyond the
+    already-recorded login events.
+20. REM-043 (HIGH, partial by design): hidden functional tests stay on the
+    manual two-person recording protocol by default. An operator may opt in
+    to an external runner script (`HIDDEN_TEST_RUNNER_PATH`) behind the
+    runtime `flag_hidden_tests_enabled` kill switch; ADR-010 still requires
+    that runner to be the isolated VM project before production use.
+21. REM-056 (MEDIUM, code slice shipped): `/readyz` (database + schema
+    readiness), structured request-correlated 500 logs and the staff-only
+    `/health?detail=full` queue signals are the v1 slice. Still open
+    (external): a `/metrics` endpoint with pool wait, queue age and
+    dead-letter counters, alert thresholds and an external uptime check.
+22. REM-078 (MEDIUM, closed in code): session/refresh-token revocation is
+    ownership-scoped everywhere (refresh, logout, `DELETE /v1/me/sessions/{id}`)
+    with a two-user regression test (`tests/test_auth_session_ownership.py`).
+    Full WebAuthn-bound session tokens remain future hardening.

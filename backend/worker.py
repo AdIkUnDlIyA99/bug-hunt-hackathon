@@ -7,7 +7,7 @@ Run with:  python worker.py  (see scripts/run_dev.sh)
 REM-021: the singleton auto-submit deadline scan is guarded by a PostgreSQL
 session advisory lock, so with N workers running only the elected leader runs
 the scan each cycle; job claiming itself stays parallel.
-REM-070: SIGTERM/SIGINT start a drain — no new claims, in-flight work finishes
+REM-070: SIGTERM/SIGINT start a drain - no new claims, in-flight work finishes
 or is reported, one lease requeue pass, then a clean exit.
 """
 

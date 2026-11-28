@@ -278,7 +278,7 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
     setError(null)
     setAnnounceDone(null)
     try {
-      // TODO(REM-027 backend follow-up): AnnouncementIn (admin.py) has no
+      // Follow-up (REM-027): AnnouncementIn (admin.py) has no
       // `audience` field yet, so this selector is inert until the write side
       // accepts it (DB column + GET filter already exist; default 'all').
       await api<{ ok: boolean }>(`/v1/admin/events/${eventId}/announcements`, {

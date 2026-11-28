@@ -32,7 +32,7 @@ Verified by `tests/test_auth.py::test_refresh_rotation_and_reuse_detection`.
 
 ## 4. Rate limits (identity-based, NET-01/SEC-07)
 
-In-process sliding window (`deps.rate_limit`): login 20/min per IP and 10/min per email; step-up failures 5 per 300 s per user; submissions 30/min per user; assignments 30/min; file content 120/min; search 30/min; step-up failures 5 per 300 s per user. Keys are identity or identity+action wherever authenticated, because the venue shares one public IP (NET-01). Honest limits (SEC-07): the bucket is per-process, resets on restart, and does not coordinate across replicas; a single-replica D1 deployment makes this correct, and a Redis-backed shared limiter is the documented multi-replica fix. `max_concurrent_requests_per_user` in `config.py` is declared but not enforced by any middleware yet. The authoritative anti-abuse controls for scoring are the database-side caps (Section 6), not these buckets.
+In-process sliding window (`deps.rate_limit`): login 20/min per IP and 10/min per email; step-up failures 5 per 300 s per user; submissions 30/min per user; assignments 30/min; file content 120/min; search 30/min. Keys are identity or identity+action wherever authenticated, because the venue shares one public IP (NET-01). Honest limits (SEC-07): the bucket is per-process, resets on restart, and does not coordinate across replicas; a single-replica D1 deployment makes this correct, and a Redis-backed shared limiter is the documented multi-replica fix. `max_concurrent_requests_per_user` in `config.py` is declared but not enforced by any middleware yet. The authoritative anti-abuse controls for scoring are the database-side caps (Section 6), not these buckets.
 
 ## 5. Step-up re-authentication (AUTH-09)
 
@@ -99,7 +99,7 @@ Full detail in `GROUND_TRUTH_ISOLATION.md`. Summary: the answer key lives in sch
 - Database credentials (`app_api`, `gt_admin`) are dev constants in `scripts/dev_db.sh`; D1 must replace them and keep the two roles distinct. No secrets are embedded in the frontend bundle (verified: the SPA only talks same-origin `/v1`).
 - Flag plaintexts exist in exactly two places: `backend/seed.py` (dev seed, HMACs only are persisted) and the organizer-held `challenge-app/ORGANIZER_ANSWER_KEY.md` (never ingested by the platform).
 
-## 13. REM-002 — Ground-truth credential boundary (open item)
+## 13. REM-002: Ground-truth credential boundary (open item)
 
 The GT isolation described in Section 8 is enforced at the SQL role level; this section records the known open item at the process level (REM-002, CRITICAL).
 
@@ -107,4 +107,4 @@ The GT isolation described in Section 8 is enforced at the SQL role level; this 
 - Risk: participant-request-triggered code shares the process with the GT credential. A route bug (code execution in any handler, an import or configuration confusion, a leak of process state) could reach the GT credential directly, bypassing the SQL role separation that otherwise blocks the participant surface. The answer-key trust boundary is therefore the process, not only the SQL role.
 - Planned split: a separate evaluator service owns its own GT credential (a read-only GT role for matching, a distinct authoring role for GT writes); the participant API runs as `app_api` only, with `DATABASE_URL_GT` deliberately unset (`gt_credential_required=False` in `config.py`) and startup refusing to boot if an admin/GT route is mounted. Owner decision: complete the split before D1 (see `KNOWN_GAPS_AND_OWNER_DECISIONS.md`).
 - Interim controls until the split lands: `config.py` refuses a production boot unless `EVALUATOR_SPLIT=1` explicitly acknowledges the pre-split state; `main.py` logs the REM-002 warning on every production boot; SQL role isolation is regression-tested by `backend/tests/test_gt_isolation.py`; GT writes stay behind step-up re-authentication (Section 5) and are refused after a challenge version is sealed.
-- Minimum client version (REM-052/075): a minimum-client-version gate is enforced at app startup in `main.py` — requests whose `X-Client-Version` header is below the configured `minimum_client_version` are rejected before routing, so stale clients cannot act on removed or insecure request shapes.
+- Minimum client version (REM-052/075): a minimum-client-version gate is enforced at app startup in `main.py` - requests whose `X-Client-Version` header is below the configured `minimum_client_version` are rejected before routing, so stale clients cannot act on removed or insecure request shapes.

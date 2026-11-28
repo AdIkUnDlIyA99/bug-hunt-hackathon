@@ -240,7 +240,7 @@ remains grounds for disqualification.
 4. Before you enter a timed level, the lobby runs a system check on your
    device: connectivity, storage writability, viewport, clock
    synchronization with the server, and WebCrypto availability. If it
-   reports a failure (not a mere warning), tell the desk immediately — you
+   reports a failure (not a mere warning), tell the desk immediately - you
    will be moved to a supported device or the venue's unsupported-device
    table so a technical fault does not eat your time; offline escalation
    procedures are documented for the organizers.

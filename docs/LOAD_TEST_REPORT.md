@@ -72,7 +72,7 @@ The rehearsal must pass at the approved cap before `max_participants` is raised 
 
 Steady state: 50 users polling four light endpoints every 5 s is roughly 10 requests per second of background load, trivial for a single FastAPI process on PostgreSQL local storage. What actually stresses the system is synchronised behaviour: the start-of-round submission burst (all 10 teams at once, each hitting the stage-row lock path), a release moment (every participant polls the instant feedback opens), and a leaderboard refresh storm after scoring events. The number that matters is p95 under burst, not the average: a 40 ms average with a 900 ms p95 burst means teams see frozen screens at the worst moment. Postgres local storage keeps round-trip latency low but makes the stage-row lock the contention point (ADR-012); the burst measurement is what validates it. If burst p95 fails, options in order: lengthen the polling interval, move the leaderboard off the submission path, and only then consider a second replica (which triggers the shared rate-limiter follow-up, L-05).
 
-## REM-020/035 — Evidence status
+## REM-020/035: Evidence status
 
 Audit remediation REM-020/035 (2026-11-28) records the evidence position explicitly:
 

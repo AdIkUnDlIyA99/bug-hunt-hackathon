@@ -9,7 +9,7 @@ Implements AUTH-01..AUTH-07 from the blind-spot register:
 - Password hashing uses Argon2id with OWASP-minimum parameters.
 """
 
-# REM-002: the GT credential lives in db.py (gt_engine); this module never imports it — evaluator paths only.
+# REM-002: the GT credential lives in db.py (gt_engine); this module never imports it: evaluator paths only.
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def decrypt_successor(blob: str) -> str | None:
 def create_access_token(
     *, user_id: str, session_id: str, role: str, token_version: int, event_id: str | None = None
 ) -> tuple[str, datetime]:
-    # REM-025: fail closed — a production deployment must never sign tokens with
+    # REM-025: fail closed: a production deployment must never sign tokens with
     # the well-known development secret that ships in config.py defaults.
     if settings.environment == "production" and settings.jwt_secret == "dev-only-insecure-secret-replace-me":
         raise RuntimeError("refusing to issue access tokens: jwt_secret is the development default in production")
