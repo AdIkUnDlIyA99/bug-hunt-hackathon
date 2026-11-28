@@ -451,11 +451,13 @@ def create_dispute(submission_id: str, body: DisputeIn, request: Request, p: Pri
         ).first()
         if r is None:
             raise ApiError("NOT_FOUND")
-        if not _feedback_is_published({
-            "feedback_released": r[2],
-            "stage_status": r[3],
-            "results_published_at": r[4],
-        }):
+        if not _feedback_is_published(
+            {
+                "feedback_released": r[2],
+                "stage_status": r[3],
+                "results_published_at": r[4],
+            }
+        ):
             raise ApiError("VALIDATION_ERROR", details={"dispute": "Disputes open after results are released."})
         s.execute(
             text(
