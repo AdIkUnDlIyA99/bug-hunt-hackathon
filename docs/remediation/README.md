@@ -5,7 +5,7 @@
 **PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62)  
 **Branch:** `remediation/2026-11-28-p0-p1`  
 **Merge base before synchronization:** `31720a807a5a2e1513d677673fe731b8a23c5cf6`  
-**Main synchronized from:** `8bb44ec76dd1eec5f4145ea35111a38f88e53c5d`  
+**Main synchronized from:** `ea1c018db911f57b3835ece3e5e266c80bd8daf0`  
 **Planning baseline:** `31720a807a5a2e1513d677673fe731b8a23c5cf6` (historical)
 
 ## 1. Evidence and inventory
@@ -139,10 +139,9 @@ results remain unpublished.
 
 ## 4. Merge reconciliation and migration safety
 
-PR #62 had diverged from main. The branch was 52 commits behind and 73 ahead
-before reconciliation. The merge review uses the shared ancestor
+PR #62 was synchronized against main twice. The second synchronization includes main's subsequent GT-model, seed, public-state test, admin-UI, documentation, and CI-sharding/coverage-aggregation updates. The latest main sync point is `ea1c018db911f57b3835ece3e5e266c80bd8daf0`. The merge review uses the shared ancestor
 `31720a807a5a2e1513d677673fe731b8a23c5cf6` and synchronizes from
-`8bb44ec76dd1eec5f4145ea35111a38f88e53c5d`.
+`ea1c018db911f57b3835ece3e5e266c80bd8daf0`.
 
 Conflict resolution policy:
 1. Preserve current main-branch account and sign-in implementation.
@@ -153,9 +152,10 @@ Conflict resolution policy:
    Decimal score validation, multi-award-unit scoring and GT flag-row identity.
 5. Layer the publication barrier and second-review behavior on those current
    implementations.
-6. Keep the publication schema change additive and name it
+6. Preserve the current main CI workflow: six PostgreSQL-backed backend test shards plus a combined coverage gate; retain the corresponding current main CI/CD pipeline documentation.
+7. Keep the publication schema change additive and name it
    `0009_stage_results_publication.sql`.
-7. Keep the branch as a normal two-parent merge descendant. No force-push and
+8. Keep the branch as a normal two-parent merge descendant. No force-push and
    no merge of the PR into main is performed by this remediation step.
 
 The accepted account model on current main remains authoritative. Staff and

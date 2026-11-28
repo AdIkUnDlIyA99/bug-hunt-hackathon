@@ -106,7 +106,12 @@ Procedure:
 For releases that apply migrations `0006_remove_legacy_account_tokens.sql`,
 `0007_remove_account_status.sql`, `0008_drop_team_status.sql`, or
 `0009_stage_results_publication.sql`, do not run an old application against
-the new schema:
+the new schema. Migration `0006` removes the invite/reset-token stores and
+breaks only the legacy routes that referenced them. Migrations `0007` and
+`0008` drop `app.users.status` and `app.teams.status`, which a pre-migration
+build selects on authenticated requests (every authenticated request reads
+`users.status`); an old build therefore fails across the API, not just on the
+removed routes, until the compatible build is running.
 
 1. Stop the old API and worker processes.
 2. Apply database migrations with `scripts/migrate.sh`.
@@ -119,7 +124,6 @@ the new schema:
    does not backfill legacy released rows. A stage with a null publication
    marker remains hidden until an organizer safely completes the explicit
    release workflow. Never set or backfill this marker manually.
-
 
 ## Event-specific account lifecycle
 

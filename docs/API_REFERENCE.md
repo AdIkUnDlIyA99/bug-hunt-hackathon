@@ -159,7 +159,17 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 
 ## 9. Error codes (catalog)
 
-`AUTH_INVALID_CREDENTIALS` 401, `AUTH_TOKEN_EXPIRED` 401, `AUTH_SESSION_REVOKED` 401, `AUTH_RATE_LIMITED` 429, `AUTH_FORBIDDEN` 403, `RULES_NOT_ACCEPTED` 403, `ROUND_NOT_ACTIVE` 409, `ROUND_PAUSED` 409, `ROUND_ENDED` 409, `SUBMISSION_INVALID` 422, `SUBMISSION_CAP_REACHED` 429, `SUBMISSION_COOLDOWN` 429, `IDEMPOTENCY_CONFLICT` 409, `DRAFT_VERSION_CONFLICT` 412, `RUN_RATE_LIMITED` 429, `RUN_LANGUAGE_UNSUPPORTED` 422, `RUNNER_UNAVAILABLE` 503, `FILE_NOT_FOUND` 404, `PATH_INVALID` 400, `KEY_NOT_AVAILABLE` 425, `SERVICE_DEGRADED` 503, `ADMIN_STEP_UP_REQUIRED` 403, `GROUND_TRUTH_LOCKED` 409, `REPO_ALREADY_LOCKED` 409, `REPO_NOT_LOCKED` 409, `TEAM_FULL` 409, `LEVEL_NOT_OPEN` 409, `TEAM_GATE_BLOCKED` 409, `LEVEL_ALREADY_SUBMITTED` 409, `ARTIFACT_INVALID` 422, `ARTIFACT_REQUIRED` 422, `LOCATION_INVALID` 422, `FLAG_INVALID` 422, `FLAG_ALREADY_SUBMITTED` 409, `NOT_FOUND` 404, `VALIDATION_ERROR` 422, `INTERNAL_ERROR` 500. The `RUN_RATE_LIMITED`, `RUN_LANGUAGE_UNSUPPORTED`, `KEY_NOT_AVAILABLE`, `FLAG_INVALID` and `FLAG_ALREADY_SUBMITTED` codes are defined for spec compatibility but are not raised anywhere in the current code (verified by grep); the runner and flag endpoints they were designed for are either disabled (ADR-010) or implemented through the generic submission path with `SUBMISSION_INVALID`/`duplicate` outcomes instead. `RUNNER_UNAVAILABLE` is raised by the disabled-runner endpoints and `SERVICE_DEGRADED` by the artifact-storage failure path (section 10).
+The API uses the following stable response codes:
+
+- Authentication: `AUTH_INVALID_CREDENTIALS` (401), `AUTH_TOKEN_EXPIRED` (401), `AUTH_SESSION_REVOKED` (401), `AUTH_RATE_LIMITED` (429), `AUTH_FORBIDDEN` (403), `ADMIN_STEP_UP_REQUIRED` (403), `RULES_NOT_ACCEPTED` (403).
+- Round and submission lifecycle: `ROUND_NOT_ACTIVE` (409), `ROUND_PAUSED` (409), `ROUND_ENDED` (409), `SUBMISSION_INVALID` (422), `SUBMISSION_CAP_REACHED` (429), `SUBMISSION_COOLDOWN` (429), `IDEMPOTENCY_CONFLICT` (409), `DRAFT_VERSION_CONFLICT` (412), `NOT_FOUND` (404), `VALIDATION_ERROR` (422).
+- Repository and level flow: `REPO_ALREADY_LOCKED` (409), `REPO_NOT_LOCKED` (409), `LEVEL_NOT_OPEN` (409), `TEAM_GATE_BLOCKED` (409), `LEVEL_ALREADY_SUBMITTED` (409), `TEAM_FULL` (409).
+- Artifact and location input: `ARTIFACT_INVALID` (422), `ARTIFACT_REQUIRED` (422), `LOCATION_INVALID` (422), `FILE_NOT_FOUND` (404), `PATH_INVALID` (400).
+- Runner and service: `RUN_RATE_LIMITED` (429), `RUN_LANGUAGE_UNSUPPORTED` (422), `RUNNER_UNAVAILABLE` (503), `KEY_NOT_AVAILABLE` (425), `SERVICE_DEGRADED` (503).
+- Ground-truth and flags: `GROUND_TRUTH_LOCKED` (409), `FLAG_INVALID` (422), `FLAG_ALREADY_SUBMITTED` (409).
+- Internal: `INTERNAL_ERROR` (500).
+
+The four-level flow codes above are raised by the corresponding server-side repository, gate, submit, and artifact validations. `RUNNER_UNAVAILABLE` is raised by the disabled runner endpoints; `SERVICE_DEGRADED` is raised by artifact-storage failure handling. `RUN_RATE_LIMITED`, `RUN_LANGUAGE_UNSUPPORTED`, `KEY_NOT_AVAILABLE`, `FLAG_INVALID`, and `FLAG_ALREADY_SUBMITTED` remain compatibility codes not raised by current routes. CTF flag submissions use the generic submission path and return the ordinary submission receipt; invalid/duplicate outcomes are represented in evaluator state and remain hidden until publication.
 
 Rate limiting is an in-process sliding-window bucket keyed by identity (`deps.rate_limit`, NET-01 identity keys, SEC-07 caveat: per-replica, resets on restart). `max_concurrent_requests_per_user` exists in `config.py` but no middleware enforces it yet.
 
