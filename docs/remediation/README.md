@@ -95,7 +95,29 @@ The latest code review changes additionally:
 - create and enforce an independent second-review task;
 - update the end-to-end journey to resolve every review item before release.
 
-CI run #109 passed on exact PR head `cb7c509abe6fe92ebb0e9aec9a5374ef4d87684d`:
-backend pytest/coverage, 46-check E2E, Ruff/format, Bandit, dependency audit,
-frontend build/tests, docs hygiene and secret scan. These are CI results only;
-they do not close REM-001/REM-002 or establish deployed READY evidence.
+A second audit found a legacy participant-feedback bypass: submission list,
+submission detail and dispute routes trusted `feedback_released` without
+checking the new stage publication marker. That was fixed by requiring all
+three conditions: the legacy flag, a released/final stage status, and a
+non-null `results_published_at`. Pre-publication submission states now collapse
+to `received`. A regression test recreates the old `feedback_released=true`,
+`results_published_at=NULL`, terminal-status state and checks list, detail and
+dispute behavior.
+
+CI run #115 passed on the exact code head immediately before this
+register-only documentation update:
+`4b65c692e9df493ff92f02a93bdb8180161833df`. All six jobs passed: backend
+pytest/coverage, 46-check live-stack E2E, backend quality (Ruff/format/Bandit/
+dependency audit), frontend quality/build/tests, docs/source hygiene and
+Gitleaks. See [Actions run #115](https://github.com/devansh1012007/bug-hunt-hackathon/actions/runs/46153807253).
+
+**Known follow-up (not closed by this PR):** post-publication manual score
+adjustments and upheld-dispute score adjustments append ledger entries but do
+not enqueue a fresh public leaderboard snapshot. Detailed results can therefore
+reflect the new ledger while the leaderboard snapshot remains stale. Fix and
+test snapshot refresh/serialization before claiming score views remain
+consistent after post-publication corrections.
+
+These CI results do not close REM-001/REM-002 or establish deployed READY
+evidence. The current PR head after this documentation update must also pass
+its own exact-head CI run.
