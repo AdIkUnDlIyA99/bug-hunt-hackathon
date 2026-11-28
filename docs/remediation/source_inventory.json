@@ -4,9 +4,10 @@
   "target": {
     "repository": "devansh1012007/bug-hunt-hackathon",
     "branch": "remediation/2026-11-28-p0-p1",
-    "base_commit": "d991d9be423ee795c1e7246d1fbe6c4a24a7c003",
+    "base_commit": "8bb44ec76dd1eec5f4145ea35111a38f88e53c5d",
     "planning_document_baseline": "31720a807a5a2e1513d677673fe731b8a23c5cf6",
-    "note": "The remediation branch is based on the current main head, not the historical planning baseline."
+    "note": "The remediation branch is synchronized from current main using the historical planning commit only as the source-evidence baseline. Historical audit paths and line numbers must be revalidated against the merged target commit; this inventory is not a declaration that every source record remains a current defect.",
+    "merge_reconciliation": "Current main account migrations 0006-0008 are authoritative. The publication-marker migration is added as 0009_stage_results_publication.sql; stale branch copies of account migrations are not replayed."
   },
   "source_dataset": {
     "path": "docs/audit/findings_all.json",

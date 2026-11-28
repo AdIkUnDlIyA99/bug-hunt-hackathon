@@ -70,8 +70,8 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
                 text(
                     "SELECT ri.id, ri.status, ri.claimed_by, ri.claimed_at, ri.reason, "
                     "st.status AS stage_status, st.results_published_at "
-                    "FROM app.review_items ri JOIN app.submissions s ON s.id = ri.submission_id "
-                    "JOIN app.stages st ON st.id = s.stage_id "
+                    "FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "
+                    "JOIN app.stages st ON st.id = sub.stage_id "
                     "WHERE ri.id = CAST(:i AS uuid) FOR UPDATE OF ri, st"
                 ),
                 {"i": item_id},
@@ -106,13 +106,15 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
                 raise ApiError("VALIDATION_ERROR", details={"claim": "Claimed by another reviewer."})
         s.execute(
             text(
-                "UPDATE app.review_items SET status='claimed', claimed_by = CAST(:u AS uuid), claimed_at = now() WHERE id = CAST(:i AS uuid)"
+                "UPDATE app.review_items SET status='claimed', claimed_by = CAST(:u AS uuid), claimed_at = now() "
+                "WHERE id = CAST(:i AS uuid)"
             ),
             {"u": p.id, "i": item_id},
         )
         s.execute(
             text(
-                "UPDATE app.submissions SET status='in_review' WHERE id = (SELECT submission_id FROM app.review_items WHERE id = CAST(:i AS uuid))"
+                "UPDATE app.submissions SET status='in_review' WHERE id = "
+                "(SELECT submission_id FROM app.review_items WHERE id = CAST(:i AS uuid))"
             ),
             {"i": item_id},
         )
@@ -196,13 +198,13 @@ class DecisionIn(BaseModel):
 
 @router.post("/review/items/{item_id}/decision")
 def record_decision(item_id: str, body: DecisionIn, request: Request, p: Principal = Depends(require_staff())):
-    """Reviewer decision. The ledger application happens in the evaluator job with
-    the matched bug context; here we record the decision and enqueue the work."""
+    """Record a reviewer decision and queue ledger application atomically."""
     with app_session() as s:
         row = (
             s.execute(
                 text(
-                    "SELECT ri.id, ri.status, ri.submission_id, ri.claimed_by, ri.reason, s.team_id, s.kind, s.challenge_version_id, "
+                    "SELECT ri.id, ri.status, ri.submission_id, ri.claimed_by, ri.reason, "
+                    "s.team_id, s.kind, s.challenge_version_id, "
                     "st.status AS stage_status, st.results_published_at "
                     "FROM app.review_items ri JOIN app.submissions s ON s.id = ri.submission_id "
                     "JOIN app.stages st ON st.id = s.stage_id "
@@ -222,6 +224,10 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             )
         if row["status"] == "decided":
             raise ApiError("VALIDATION_ERROR", details={"decision": "Already decided."})
+        # Retain main's mandatory claim ownership check. Independent review
+        # adds a distinct-reviewer requirement without weakening claim ownership.
+        if row["status"] != "claimed" or row["claimed_by"] is None or str(row["claimed_by"]) != p.id:
+            raise ApiError("AUTH_FORBIDDEN", message="Claim this item before deciding.")
         if row["reason"] == "needs_second_review":
             prior_review = s.execute(
                 text(
@@ -237,8 +243,6 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
                     "VALIDATION_ERROR",
                     details={"decision": "A second review cannot request another second review."},
                 )
-        if row["status"] == "claimed" and row["claimed_by"] is not None and str(row["claimed_by"]) != p.id:
-            raise ApiError("AUTH_FORBIDDEN", message="Claim this item before deciding.")
 
         sub_status = {
             "accept_full": "decided",
@@ -248,7 +252,6 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             "unplanned_valid": "needs_review",
             "needs_second_review": "in_review",
         }[body.decision]
-
         review_id = str(uuid7())
         s.execute(
             text(
@@ -265,15 +268,17 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
                 "n": body.notes,
             },
         )
-        s.execute(text("UPDATE app.review_items SET status='decided' WHERE id = CAST(:i AS uuid)"), {"i": item_id})
+        s.execute(
+            text("UPDATE app.review_items SET status='decided' WHERE id = CAST(:i AS uuid)"),
+            {"i": item_id},
+        )
         s.execute(
             text("UPDATE app.submissions SET status=:st WHERE id = CAST(:sid AS uuid)"),
             {"st": sub_status, "sid": str(row["submission_id"])},
         )
         if body.decision == "needs_second_review":
-            # The second-review task is created in the same transaction as the
-            # first decision. No scoring job is queued until an independent
-            # reviewer records the terminal decision.
+            # Keep the submission in review and create the second task in the
+            # same transaction. The first reviewer cannot complete that task.
             s.execute(
                 text(
                     "INSERT INTO app.review_items (id, submission_id, status, priority, reason) "
@@ -299,3 +304,4 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             event_scope="review",
         )
     return {"ok": True, "decision": body.decision}
+

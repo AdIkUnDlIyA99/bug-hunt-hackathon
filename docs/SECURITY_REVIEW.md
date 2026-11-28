@@ -8,8 +8,8 @@ Reviewed: auth flows (login, refresh rotation, step-up, admin registration, firs
 
 ## Method
 
-1. `pytest --collect-only`: 84 tests collected, 0 collection errors (2026-11-28 snapshot). The full pytest suite was not executed in the review environment because PostgreSQL binaries/service were unavailable; do not interpret collection as test success.
-2. E2E journey: 46/46 checks in `scripts/e2e_journey.py`, covering organizer lifecycle, participant and reviewer loops, release, flags, audit verify.
+1. `the earlier pytest collection-only check`: the earlier snapshot collected tests without collection errors. The current branch has additional regression tests; neither the full pytest suite nor E2E has been executed locally in this environment because PostgreSQL and a working local clone are unavailable. Do not interpret collection as test success. The exact PR commit must pass the six-job CI workflow.
+2. E2E journey: `scripts/e2e_journey.py`, covering organizer lifecycle, participant and reviewer loops, release, flags, audit verify.
 3. Code reading of `backend/app/security.py`, `deps.py`, `routers/submissions.py`, `db.py`, `audit.py`, and frontend rendering paths.
 4. Hostile-payload test in the backend suite: oversized bodies, malformed ids, path traversal strings on file reads.
 
@@ -41,7 +41,7 @@ python -m pytest tests/test_authorization.py -q
 # hostile payload and idempotency replay cases
 python -m pytest tests/test_idempotency.py -q
 
-# E2E journey (46 checks, needs DB+API+worker running)
+# E2E journey (needs DB+API+worker running)
 python scripts/e2e_journey.py
 
 # XSS posture check (must print no matches)
@@ -53,7 +53,7 @@ grep -rn "dangerouslySetInnerHTML" frontend/src/ || echo "clean"
 
 ### Event account-policy exception
 
-Only pre-registered participants with a team membership and no password may claim an initial password. Mailbox ownership is not verified, so anyone who knows a registered participant email could make the first claim; administrators must distribute those addresses through a controlled channel. Staff accounts require an administrator-assigned password. Staff registration, participant registration, team creation, participant team changes/removal and password resets are admin-only and require step-up. Account lifecycle status is not stored; removing the final team membership revokes sessions and prevents future sign-in. Public activation and self-service reset routes are absent; migration `0005_remove_legacy_account_tokens.sql` retires the legacy token stores.
+Only pre-registered participants with a team membership and no password may claim an initial password. Mailbox ownership is not verified, so anyone who knows a registered participant email could make the first claim; administrators must distribute those addresses through a controlled channel. Staff accounts require an administrator-assigned password. Staff registration, participant registration, team creation, participant team changes/removal and password resets are admin-only and require step-up. Account lifecycle status is not stored; removing the final team membership revokes sessions and prevents future sign-in. Public activation and self-service reset routes are absent; migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql`, and `0008_drop_team_status.sql` retire legacy account/token and team-status schema elements. Unknown-email login performs a dummy Argon2 verification, and passwordless step-up returns the same generic credential failure.
 
 ## Limits of this review
 
@@ -64,3 +64,12 @@ Review artifacts: the checks above are reproducible from the commands in the pre
 ## Conclusion
 
 Suitable for a controlled student event on a private deployment after the P0 items close (load rehearsal L-14, CI green L-15, backup rehearsal L-16, secrets rotation L-19, seed removal L-20, venue dry run L-18). Not yet suitable for public internet exposure without the PENDING items: external security review (F-07), MFA (F-05), and a shared rate limiter if more than one replica ever runs (F-06).
+
+
+## Merge reconciliation and publication controls
+
+The PR was reconciled against current main while preserving the main-branch admin-managed account lifecycle, latest multi-award-unit scoring, GT flag-row identity, staff password policy, and current main migration history. The publication marker is an additive migration 0009; stale PR copies of prior account migrations are not applied.
+
+Publication is now fail-closed: organizer Evaluate is separate from explicit step-up Release; both API and worker check queued/running/dead scoring jobs, unresolved submissions and required open review items; worker and score-affecting API/worker paths serialize through the stage row lock. Participant-visible result endpoints, team score, leaderboard and per-submission feedback require the committed publication marker in addition to the legacy per-submission flag where relevant. A legacy feedback regression test covers a row with feedback_released=true and results_published_at=NULL. A needs_second_review decision creates a separate review item transactionally and requires an independent reviewer.
+
+The pre-merge exact-head CI run #116 passed 90 backend tests, 76.71% coverage and 46/46 E2E checks. It is not evidence for the synchronized merge commit; the new merge head must pass exact-head CI. REM-001 tenant/event authorization and REM-002 participant/privileged GT process isolation remain blockers. Post-publication manual/dispute score corrections also need a fresh public leaderboard snapshot; this remains an acknowledged follow-up.

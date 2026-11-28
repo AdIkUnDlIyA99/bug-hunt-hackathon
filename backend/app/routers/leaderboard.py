@@ -158,9 +158,7 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
                     "received_at": r["received_at"].isoformat() if r["received_at"] else None,
                 }
             )
-        # Every signed ledger entry contributes exactly once. The penalty
-        # subtotal is a display field, not an additional deduction.
-        total = sum(float(r["points"]) for r in rows)
+        total = sum(by_component.values())
     return {
         "released": True,
         "total": round(total, 2),

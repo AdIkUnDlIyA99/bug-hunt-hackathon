@@ -21,7 +21,7 @@ own limits honestly.
 | `challenge-app/` | "Papyrus", the Node/Express challenge app with 10 planted bugs + 2 flags |
 | `docs/` | The full documentation set (27+ documents, see below) |
 | `scripts/` | Dev bootstrap, migrations, seed reset, E2E journey, load test |
-| `.github/workflows/` | CI: backend tests + frontend build |
+| `.github/workflows/` | CI: secret scan, backend quality, PostgreSQL-backed tests, backend E2E, frontend quality, source hygiene |
 | `.opencode/skills/` | Project-local OpenCode skills: eight-lens code review suite and `be-ambitious` |
 
 ## Quick start (D0 local profile)
@@ -108,3 +108,8 @@ privacy notice and terms. Engineering: `docs/API_REFERENCE.md`,
   path). The 50-user capacity claim stays provisional until the load-test
   rehearsal passes (`scripts/load_test.py`,
   `docs/LOAD_TEST_REPORT.md`).
+
+
+## Release-safety remediation
+
+The stage evaluation and publication barrier, participant result visibility rules, worker/review serialization, and their regression evidence are tracked in [the remediation register](docs/remediation/README.md). The work does not itself declare the event READY; tenant/event authorization, GT/admin process isolation, and production rehearsal evidence remain separate blockers.

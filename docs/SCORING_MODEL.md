@@ -171,7 +171,9 @@ penalty.applies = at_release_only):
   min(2.5 x invalid_count, 55).
 - The release job appends one penalty entry per team: component penalty, kind
   penalty, negative points, reason INVALID_REPORT_PENALTY, note with the count
-  and the cap.
+  and the cap. The first application freezes the invalid-report count; reports
+  rejected between `evaluate` and `release` do not change that penalty. An
+  organizer correction requires an explicit linked adjustment entry.
 - Never shown live: before release the participant list collapses all
   in-flight statuses to "received", so teams cannot probe the evaluator's
   verdicts (and template-report probing is a rules violation).

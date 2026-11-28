@@ -1,123 +1,220 @@
 # Bug Hunt CTF remediation register
 
-**Status:** In progress  
-**Prepared:** 2026-11-28  
+**Status:** In progress. This register is not an event-READY approval.  
+**Updated:** 2026-11-28  
+**PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62)  
 **Branch:** `remediation/2026-11-28-p0-p1`  
-**Base:** `d991d9be423ee795c1e7246d1fbe6c4a24a7c003` (current `main` at branch creation)  
-**Planning baseline:** `31720a807a5a2e1513d677673fe731b8a23c5cf6` (historical; not the branch base)
+**Merge base before synchronization:** `31720a807a5a2e1513d677673fe731b8a23c5cf6`  
+**Main synchronized from:** `8bb44ec76dd1eec5f4145ea35111a38f88e53c5d`  
+**Planning baseline:** `31720a807a5a2e1513d677673fe731b8a23c5cf6` (historical)
 
-## 1. Evidence and inventory status
+## 1. Evidence and inventory
 
-The source audit dataset is `docs/audit/findings_all.json` (Git blob
-`6145b346cf395d252d98d55fe2bf2ec9ce846e37`), prepared against audit snapshot `f96eb5ca`.
-Its provenance file states that evidence paths and line numbers are baseline-
-relative and must be revalidated at the target commit.
+The historical source-audit dataset is `docs/audit/findings_all.json` (Git blob
+`6145b346cf395d252d98d55fe2bf2ec9ce846e37`), prepared against audit snapshot
+`f96eb5ca`. Its paths and line numbers are relative to that snapshot and must
+be revalidated against the current tree.
 
-The source file contains **389 unique source records**:
-- CRITICAL: 1
-- HIGH: 60
-- INFO: 1
-- LOW: 110
-- MEDIUM: 217
+The dataset contains **389 unique source records**:
 
-The **327 MEDIUM/LOW** workstream is therefore the 217 MEDIUM + 110 LOW source
-records. The old narrative audit count of 393 is not supported by this dataset.
-The 389 records and their baseline evidence are preserved in
-`source_inventory.json`; they are not being reported as 389 current defects.
+| Severity | Records |
+|---|---:|
+| Critical | 1 |
+| High | 60 |
+| Medium | 217 |
+| Low | 110 |
+| Info | 1 |
+| **Total** | **389** |
 
-`findings_verified_remaining.json`, which the revised plan identifies as the
-source of 68 canonical active issues, is **not present in the repository tree
-at this branch base**. Therefore:
-- no canonical issue mapping is fabricated;
-- every source record has `canonical_issue_id: null` until the companion
-  register is supplied and reconciled;
-- all records other than the explicitly superseded `F-PRP-01` remain
-  `needs_revalidation_at_d991d9b`;
-- this register is a traceability scaffold, not a declaration that WP0 has
-  passed its exit gate.
+The medium/low workstream therefore contains 327 source records. The older
+narrative count of 393 is not supported by this source dataset. These are
+historical source records, not 389 assertions that current defects still exist.
 
-## 2. P0 revalidation against the branch base
+The companion `findings_verified_remaining.json`, which the revised plan
+identifies as the source of 68 canonical active issues, was absent from the
+repository at the original planning baseline. Canonical issue IDs are not
+invented. The full source inventory is retained in
+`source_inventory.json`, with historical path and line evidence treated as
+needing revalidation.
 
-| Plan ID | Current source evidence | Status at branch base | Action |
-| --- | --- | --- | --- |
-| REM-001 | `backend/app/deps.py` Principal omits tenant context; rules and state selectors choose a global latest event/stage; admin event creation chooses the first tenant | **Confirmed blocker** | Implement server-derived tenant/event principal and scope every route/query; add multi-tenant/two-event negative tests |
-| REM-002 | `backend/app/main.py` mounts admin routers in the participant API; `backend/app/db.py` creates `gt_engine` at import; admin routes use `gt_session` | **Confirmed blocker** | Split participant/admin/GT processes and credentials; participant runtime must not receive `DATABASE_URL_GT` |
-| REM-009 | `release_results(action=evaluate)` enqueues `release_feedback`; that handler sets `feedback_released=true` unconditionally; live/frozen leaderboard reads lack a completed-publication gate | **Confirmed blocker; remediation started in this branch** | Add publication marker; publish only on explicit release; gate participant result and leaderboard routes |
-| REM-010 | `my_results` adds negative penalty rows to component totals and then adds the penalty subtotal again | **Confirmed blocker; arithmetic fix started in this branch** | Sum ledger entries once and test a penalized released team |
+## 2. Current P0 status
 
-The relevant historic source records include:
+| Plan ID | Finding | Status | Required closure evidence |
+|---|---|---|---|
+| REM-001 | Tenant/event context is not consistently derived from the authenticated principal; several route/query families still need complete tenant and event scoping. | **Open blocker** | Server-derived context, route-by-route authorization audit, cross-tenant and cross-event negative tests, exact-head CI and staging evidence. |
+| REM-002 | Participant and privileged GT/admin code and credentials are not fully separated into distinct process and database trust boundaries. | **Open blocker** | Separate runtime/process and credentials, participant process must not receive GT credentials, real-role isolation tests and deployed staging evidence. |
+| REM-009 | Stage result publication could become visible before all scoring and review work was complete. | **Remediation implemented in PR #62; exact merged-head CI pending.** | Publication marker, API/worker barrier, participant feedback guards, concurrency tests, exact-head CI and staging validation. |
+| REM-010 | Negative penalty entries could be counted twice in participant result totals. | **Corrected in current main and retained.** | Signed ledger entries summed once; regression coverage for positive award plus negative penalty. |
+
+Relevant historical audit references:
 - REM-001: `F-AD8A-01`
 - REM-002: `F-ARA-01`, `F-ARB-03`, `F-B02A-02`, `F-B02A-14`
-- REM-009: score-release behavior requires current-code validation; see
-  `backend/app/routers/admin.py`, `backend/app/evaluator.py`,
-  `backend/app/routers/leaderboard.py`
+- REM-009: release transition, evaluator worker, participant result and leaderboard paths.
 - REM-010: `F-QLT-01`, `F-S03B-02`
 
-The P0 entries are not marked closed until the regression suite passes and
-the deployed staging topology proves the same behavior.
+A code change alone does not close a P0. Closure requires reproduced evidence,
+negative/concurrency tests where relevant, independent review, exact-head CI,
+and staging proof for runtime boundaries.
 
-## 3. PR execution status
+## 3. PR #62 scope and implementation
 
-| Workstream | Status | Evidence |
-| --- | --- | --- |
-| WP0 canonical source inventory | **Partial** | 389 unique source records enumerated; companion canonical register missing |
-| PR-3 score release / score aggregation | **Implemented; exact-head CI passed** | Migration 0008, publication marker, fail-closed queue/review barrier, post-publication mutation guards, step-up UI/API, score arithmetic and regression tests; staging evidence remains outstanding |
-| Review workflow | **Implemented; exact-head CI passed** | Second-review decisions create an independent task transactionally; a different reviewer must complete the task |
-| PR-1 tenant/event scope | **Not started** | Current principal and global selectors still violate the invariant |
-| PR-2 process/credential isolation | **Not started** | Participant API process still imports privileged GT engine |
-| P1 owner decisions | **Open** | See `docs/KNOWN_GAPS_AND_OWNER_DECISIONS.md` and revised plan §3 |
+### 3.1 Separate evaluation from publication
 
-## 4. Verification rules
+The organizer Evaluate action transitions an ended stage into evaluating. It
+does not enqueue the publication/default-scoring worker. Per-submission jobs
+continue to perform matching, flag verification, review scoring and functional
+test scoring.
 
-A source record is not closed by a code edit alone. Closure requires:
-1. current evidence path and deterministic reproduction at the target commit;
-2. regression tests, including negative and concurrent tests where relevant;
-3. independent review of the final diff and migrations;
-4. successful CI for the exact commit;
-5. staging/deployment evidence for runtime/security boundaries.
+The explicit Release action requires recent step-up authentication. Before it
+queues publication, the API checks for:
+- queued, running or dead scoring jobs belonging to the stage;
+- unresolved submissions in `needs_review` or `in_review`;
+- required open/claimed review items;
+- earlier non-publish release-feedback jobs that could still mutate results.
 
-No READY claim is made by this register.
+The publication worker repeats the barrier while holding the stage row lock.
+This second check is intentional: API checks alone cannot close the race
+between an organizer click and a worker that is already executing.
 
+### 3.2 Serialize score-affecting writes with publication
 
-## 5. PR review preservation and verification
+The stage row is used as the serialization point for publication and late
+mutations. The affected paths include:
+- automatic submissions;
+- review-item creation;
+- reviewer claims and decisions;
+- organizer-recorded functional-test results;
+- evaluator jobs for review outcomes and flags.
 
-The PR review was performed using the repository's `code-review` skill. The
-branch is based on current `main` and is not behind it; no merge conflict
-resolution was required. Authentication/sign-in implementation and migrations
-0005, 0006 and 0007 were intentionally left untouched. The admin-managed
-participant/staff account policy on `main` remains authoritative.
+A worker or organizer action that acquires the stage lock after publication
+must observe the committed publication marker and refuse to append a new
+score-affecting result.
 
-The latest code review changes additionally:
-- require recent step-up for Evaluate and Release;
-- block publication while queued, running or dead scoring jobs and unresolved
-  review work remain;
-- serialize reviewer/test-result/auto-submit writes against publication;
-- create and enforce an independent second-review task;
-- update the end-to-end journey to resolve every review item before release.
+### 3.3 Atomic participant visibility
 
-A second audit found a legacy participant-feedback bypass: submission list,
-submission detail and dispute routes trusted `feedback_released` without
-checking the new stage publication marker. That was fixed by requiring all
-three conditions: the legacy flag, a released/final stage status, and a
-non-null `results_published_at`. Pre-publication submission states now collapse
-to `received`. A regression test recreates the old `feedback_released=true`,
-`results_published_at=NULL`, terminal-status state and checks list, detail and
-dispute behavior.
+Migration `0009_stage_results_publication.sql` adds nullable
+`app.stages.results_published_at`. No unsafe automatic backfill is performed
+for legacy released stages. Such rows remain hidden until an organizer safely
+re-runs the explicit release path.
 
-CI run #115 passed on the exact code head immediately before this
-register-only documentation update:
-`4b65c692e9df493ff92f02a93bdb8180161833df`. All six jobs passed: backend
-pytest/coverage, 46-check live-stack E2E, backend quality (Ruff/format/Bandit/
-dependency audit), frontend quality/build/tests, docs/source hygiene and
-Gitleaks. See [Actions run #115](https://github.com/devansh1012007/bug-hunt-hackathon/actions/runs/46153807253).
+The marker, per-submission feedback flags/visible points, and public leaderboard
+refresh enqueue commit in the publication transaction. Participant-facing
+reads require the marker and the appropriate released/final state:
+- `GET /v1/results/{stage_id}`;
+- `GET /v1/leaderboard/{stage_id}`;
+- `GET /v1/team/score`;
+- submission list and detail;
+- participant dispute creation.
 
-**Known follow-up (not closed by this PR):** post-publication manual score
-adjustments and upheld-dispute score adjustments append ledger entries but do
-not enqueue a fresh public leaderboard snapshot. Detailed results can therefore
-reflect the new ledger while the leaderboard snapshot remains stale. Fix and
-test snapshot refresh/serialization before claiming score views remain
-consistent after post-publication corrections.
+The submission endpoints additionally require the legacy per-submission
+feedback flag. That flag by itself is not sufficient. Before publication,
+intermediate and terminal evaluator states collapse to `received`, and matched
+bug codes and points are not returned.
 
-These CI results do not close REM-001/REM-002 or establish deployed READY
-evidence. The current PR head after this documentation update must also pass
-its own exact-head CI run.
+### 3.4 Review integrity
+
+A `needs_second_review` decision closes the first review item and inserts a
+second open item in the same transaction. The original reviewer cannot claim
+or decide the second item. The second reviewer must own the active claim and
+must record a terminal decision. A second review cannot recursively request a
+third review.
+
+### 3.5 Scoring compatibility
+
+The latest main-branch multi-award-unit scoring model is preserved. Review and
+functional-test jobs apply their component scores to every claimed award unit,
+not only one legacy matched-code field. Ground-truth flag claims continue to
+use the distinct GT flag-row identity and preserve main's advisory-lock,
+team-cap, uniqueness and at-least-once redelivery protections.
+
+The signed ledger total counts every signed entry once. Penalties are already
+negative ledger entries and must not be subtracted a second time.
+
+### 3.6 Admin interface
+
+The Evaluate and Release actions use the step-up window in the admin UI, with
+the API as the authoritative enforcement point. The participant dashboard
+displays a not-released state instead of raw score components while level
+results remain unpublished.
+
+## 4. Merge reconciliation and migration safety
+
+PR #62 had diverged from main. The branch was 52 commits behind and 73 ahead
+before reconciliation. The merge review uses the shared ancestor
+`31720a807a5a2e1513d677673fe731b8a23c5cf6` and synchronizes from
+`8bb44ec76dd1eec5f4145ea35111a38f88e53c5d`.
+
+Conflict resolution policy:
+1. Preserve current main-branch account and sign-in implementation.
+2. Preserve current main migrations `0006_remove_legacy_account_tokens.sql`,
+   `0007_remove_account_status.sql` and `0008_drop_team_status.sql`.
+3. Do not replay the stale branch copies of those account migrations.
+4. Preserve current main's stronger stage creation, test-result input validation,
+   Decimal score validation, multi-award-unit scoring and GT flag-row identity.
+5. Layer the publication barrier and second-review behavior on those current
+   implementations.
+6. Keep the publication schema change additive and name it
+   `0009_stage_results_publication.sql`.
+7. Keep the branch as a normal two-parent merge descendant. No force-push and
+   no merge of the PR into main is performed by this remediation step.
+
+The accepted account model on current main remains authoritative. Staff and
+administrator account creation stays admin-managed and step-up protected.
+Passwordless initial-password claiming remains limited to registered
+participants with an existing team membership. The old invite activation and
+legacy password-reset token flows are not reintroduced.
+
+## 5. Workstream status
+
+| Workstream | Status | Evidence / next gate |
+|---|---|---|
+| WP0 source inventory | Partial | 389 historical records preserved; companion canonical active-issues register remains unavailable. |
+| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0009, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
+| Independent second review | Implemented; merged-head verification pending | Independent review task and first-reviewer exclusion test. |
+| Main scoring and flag correctness | Preserved | Main-branch award-unit model, unique GT flag identity and concurrency/redelivery tests retained. |
+| REM-001 tenant/event scope | Open blocker | Requires cross-route authorization work. |
+| REM-002 process/credential isolation | Open blocker | Requires separate participant and privileged GT/admin runtime boundary. |
+| P2 post-publication score corrections | Open follow-up | Manual adjustments and upheld disputes append ledger entries without refreshing the public leaderboard snapshot. Add stage locking and snapshot refresh in a separately tested change. |
+| Owner policy decisions | Open | See `docs/KNOWN_GAPS_AND_OWNER_DECISIONS.md` and the revised plan. |
+
+## 6. Verification record
+
+The pre-merge code head `4b65c692e9df493ff92f02a93bdb8180161833df`
+passed CI run #115:
+- backend pytest/coverage;
+- 46-check live-stack E2E;
+- backend Ruff/format, Bandit and dependency audit;
+- frontend audit, tests and build;
+- docs/source hygiene;
+- Gitleaks.
+
+The immediately following documentation-updated pre-merge head
+`04510db7723de10d7c109e3cffcc3aa9f16b5aa5` passed all six jobs in CI run
+#116. That run reported 90 backend tests passed, 76.71% coverage, and 46/46
+E2E checks passed.
+
+These results are historical verification of the pre-merge tree. They are
+**not** evidence that the newly synchronized merge commit passes. The merge
+commit must receive a fresh exact-head CI run before the PR can be considered
+verified.
+
+## 7. Remaining release blockers and limitations
+
+- REM-001 tenant/event authorization remains open.
+- REM-002 process and database credential isolation remains open.
+- Production/staging evidence, backup restore rehearsal, load/fault rehearsal,
+  and owner policy approvals remain outstanding.
+- Post-publication manual score corrections can leave the public leaderboard
+  snapshot stale. This is an acknowledged follow-up, not a closed issue.
+- This register does not establish event READY. Do not mark readiness items
+  checked without the required implementation and evidence.
+
+## 8. Closure standard
+
+A finding is closed only when:
+1. current evidence paths and a deterministic reproduction are recorded;
+2. regression tests cover the failing and negative/concurrent paths;
+3. independent review has checked the final diff and migration sequence;
+4. CI passes for the exact commit;
+5. staging evidence proves runtime, security and operational behavior where
+   the finding crosses process, network, deployment or data boundaries.
