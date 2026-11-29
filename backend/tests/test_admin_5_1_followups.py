@@ -548,8 +548,19 @@ class TestF_C_12_TestResultsReferences:
             {"s": sub},
         )
         assert len(entries) == 1, entries
-        # BUG-01 is worth 25 points; frozen weights functional_test = 0.5; 3/4 passed
-        assert abs(float(entries[0]["points"]) - 25 * 0.5 * 0.75) < 0.01
+        # The award unit's points come from the ground truth of the challenge
+        # the claim was filed against; frozen weights functional_test = 0.5;
+        # 3/4 passed
+        # gt is read through the restricted connection (the app role must not
+        # see it); the paid amount follows that catalog.
+        with psycopg.connect(GT_DSN) as conn:
+            bug_points = float(
+                conn.execute(
+                    "SELECT points FROM gt.gt_bugs WHERE code = 'BUG-01' AND challenge_version_id = %s",
+                    (challenge,),
+                ).fetchone()[0]
+            )
+        assert abs(float(entries[0]["points"]) - bug_points * 0.5 * 0.75) < 0.01
         assert entries[0]["note"] == "passed 3/4"
 
         # duplicate request: at-least-once delivery stays harmless (idempotent handler)
