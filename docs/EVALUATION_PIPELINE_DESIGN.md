@@ -13,23 +13,29 @@ shared.
 ## Current mechanism, verified facts
 
 - `backend/app/evaluator_level.py` runs one handler for all levels. It branches
-  on `level_no >= 2` to choose `decide_multi()` or `decide()` (lines 168 to 212).
-  Level 3 and 4 submissions only open a review item (lines 117 to 134).
+  on `level_no >= 2` to choose `decide_multi()` or `decide()`. Level 3 and 4
+  submissions only open a review item.
 - The handler falls back to `payload_data.get("level_no")` or the job payload
-  when the stage is not a level stage (lines 168 to 172). That is a
-  client-influenced path into level selection and must go.
+  when the stage is not a level stage. That is a client-influenced path into
+  level selection and must go.
+- ADR-021 added a publication barrier. Every score-affecting handler now locks
+  the stage row and returns when `results_published_at` is set. Participant
+  totals and submission feedback additionally require a published stage, not
+  just the legacy `feedback_released` flag. A modular evaluator must preserve
+  this gate in every level module.
 - `backend/app/evaluator.py::apply_review_outcome` reads only `code_quality` and
-  `root_cause` from the rubric (line 383). The `testing` and `evidence`
-  dimensions defined in `backend/app/routers/review.py` lines 162 to 168 are
-  ignored.
+  `root_cause` from the rubric. The `testing` and `evidence` dimensions defined
+  in `backend/app/routers/review.py` are ignored.
 - `apply_review_outcome` pays points only for rows found in `app.award_claims`
-  for the submission (lines 369 to 416). Level 3 and 4 artifacts never create
-  award claims, so an accepted artifact review currently produces no ledger
-  points.
+  for the submission. Level 3 and 4 artifacts never create award claims, so an
+  accepted artifact review currently produces no ledger points.
 - `backend/app/routers/admin.py::record_test_results` rejects every submission
-  kind except `bug_report` and `level_report` (lines 1698 to 1704). Level 3
-  deterministic hidden tests therefore cannot be recorded through the
-  administrator API at all.
+  kind except `bug_report` and `level_report`. Level 3 deterministic hidden
+  tests therefore cannot be recorded through the administrator API at all.
+- Review work now supports a mandatory independent second review: a reviewer
+  who requests it cannot decide the follow-up item, and a second request is
+  rejected. LLM and agent review records must fit this workflow instead of
+  bypassing it.
 - `backend/app/scoring.py` owns the append-only ledger, the unique award claim,
   component splitting and best-member reversal. This part is sound and should
   not be duplicated.
@@ -101,11 +107,16 @@ records with:
 - all five rubric dimensions, not just two;
 - reviewer kind (`human`, `llm`, `agent`), model version, prompt hash and
   evidence references;
+- reviewer identity and parent link so the independent second-review rule can
+  reject a repeat reviewer;
 - idempotency key over `(submission_id, reviewer_kind, prompt_hash)`.
 
-The level module maps rubric dimensions to ledger components. `apply_review_outcome`
-becomes a dispatcher to that mapper rather than a single hard-coded formula.
-Duplicate queue delivery must produce one ledger component per unit.
+LLM and agent decisions enter through the existing review item path so claim
+ownership, distinct second review and the publication barrier still apply.
+The level module maps rubric dimensions to ledger components.
+`apply_review_outcome` becomes a dispatcher to that mapper rather than a single
+hard-coded formula. Duplicate queue delivery must produce one ledger component
+per unit.
 
 ## Scoring units for artifacts
 
@@ -134,8 +145,12 @@ needs to know which submitted test failed on the injected build. The aggregate
 - Level 3 hidden test results are recorded per ticket and cannot be supplied
   for a Level 4 artifact.
 - Level 4 `testing` and `evidence` rubric scores change the ledger total.
-- No participant response exposes review text, model prompt or verdict before
-  feedback release.
+- Every level evaluator and hidden-test application returns once the stage
+  publication marker is set.
+- Where second review is configured, a different reviewer must complete it and
+  a second request is rejected.
+- No participant response exposes review text, model prompt, verdict or points
+  before `feedback_released` and `results_published_at` are both set.
 
 ## Work split to avoid conflicts
 
@@ -149,5 +164,7 @@ behaviour moves into `evaluation/`.
 
 - Do not copy `scoring.py` into four level packages.
 - Do not let a client field choose the evaluator or the review mode.
-- Do not let an LLM or agent write ledger rows directly.
+- Do not let an LLM or agent write ledger rows directly or bypass the review
+  item path.
+- Do not bypass the ADR-021 publication barrier in any level module.
 - Do not add another `if level_no == ...` branch to a shared handler.
