@@ -268,7 +268,10 @@ def create_submission(
                 if last is not None:
                     since = (now - last[0]).total_seconds()
                     if since < cooldown:
-                        raise ApiError("SUBMISSION_COOLDOWN", details={"n": int(cooldown - since)})
+                        raise ApiError(
+                            "SUBMISSION_COOLDOWN",
+                            details={"n": int(cooldown - since), "retry_after_s": int(cooldown - since)},
+                        )
         else:
             # CTF flag: challenge binding same as reports (REM-057: lock the assignment row like the
             # bug_report branch locks its stage/assignment context before counting against caps).
