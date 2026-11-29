@@ -2406,7 +2406,11 @@ def manual_adjustment(body: dict, request: Request, p: Principal = Depends(admin
             entity_type="team",
             entity_id=team_id,
             request_id=request.state.request_id,
-            details={"points": float(points), "reason": reason, **({"snapshot_refresh_queued": True} if refresh_queued else {})},
+            details={
+                "points": float(points),
+                "reason": reason,
+                **({"snapshot_refresh_queued": True} if refresh_queued else {}),
+            },
             event_scope="scoring",
         )
     return {"ok": True, **({"snapshot_refresh_queued": True} if refresh_queued else {})}

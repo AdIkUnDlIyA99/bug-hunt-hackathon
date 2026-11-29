@@ -197,10 +197,7 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
             .mappings()
             .first()
         )
-        if (
-            stage_state is None
-            or stage_state["results_published_at"] is not None
-        ):
+        if stage_state is None or stage_state["results_published_at"] is not None:
             # The publication marker, not the bare stage status, closes the
             # auto-submit window: a released-but-unpublished stage still owes
             # its in-flight participants the deadline promise. Any job this
