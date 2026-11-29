@@ -227,6 +227,41 @@ def test_participant_cannot_read_another_events_published_leaderboard(client):
     assert response.status_code == 404
 
 
+def test_participant_cannot_read_another_events_published_results(client):
+    """The results endpoint enforces the same event membership as the leaderboard."""
+    from app.db import app_session
+
+    pc = participant_client(client, "p1.team1@example.com")
+    other_event_id = str(uuid.uuid4())
+    other_stage_id = str(uuid.uuid4())
+
+    with app_session() as s:
+        tenant_id = s.execute(text("SELECT tenant_id FROM app.users WHERE email = 'p1.team1@example.com'")).scalar_one()
+        s.execute(
+            text(
+                "INSERT INTO app.events (id, tenant_id, slug, name, timezone, status) "
+                "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), :slug, 'Isolated event', "
+                "'Asia/Kolkata', 'live')"
+            ),
+            {"id": other_event_id, "tenant": str(tenant_id), "slug": f"isolated-{uuid.uuid4().hex[:12]}"},
+        )
+        s.execute(
+            text(
+                "INSERT INTO app.stages (id, event_id, name, kind, ordinal, status, config, results_published_at) "
+                "VALUES (CAST(:id AS uuid), CAST(:event AS uuid), 'Published stage', 'main', 1, "
+                "'released', CAST(:config AS jsonb), now())"
+            ),
+            {
+                "id": other_stage_id,
+                "event": other_event_id,
+                "config": '{"leaderboard_mode":"live"}',
+            },
+        )
+
+    response = pc.get(f"/v1/results/{other_stage_id}")
+    assert response.status_code == 404
+
+
 def test_release_waits_for_pending_scoring_work_and_retries_cleanly(client):
     """Queued work blocks both the release API and its asynchronous publisher."""
     from app.db import app_session

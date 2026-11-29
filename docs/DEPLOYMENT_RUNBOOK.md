@@ -172,3 +172,9 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 ## Result publication recovery
 
 A legacy released stage with a null `results_published_at` remains hidden. Do not backfill or set the marker manually. Reconcile queued/running/dead scoring jobs, resolve required review work, then repeat the explicit step-up Release action. The publication worker repeats the same barrier; an incomplete stage remains unpublished. The marker, feedback flags and public snapshot enqueue are committed atomically. A failed publication task should be retried only after the blocking work is reconciled.
+
+Recovery actions, in order:
+
+- A dead-lettered scoring job blocks release by design. Confirm the handler state (the failure is visible in `/v1/admin/system/health` job counts and the live-ops dead-letter count), then requeue it with the step-up-protected `POST /v1/admin/jobs/{job_id}/requeue`. The job id comes from the `app.jobs` table (`SELECT id, kind, last_error FROM app.jobs WHERE status = 'dead'`); the endpoint resets the attempt budget and writes an audit entry. Never edit `app.jobs` rows by hand.
+- Unpublished legacy released stages stay workable: reviewer claims and decisions and organizer test-result recording are refused only after the publication marker is set, so the backlog that blocks a legacy stage's re-release can be cleared through the normal console workflow.
+- If the publication transaction committed but the public leaderboard snapshot is missing (participants see "No results published yet"), repeat the Release action: the idempotent `already_published` response re-arms the public snapshot refresh when no post-publication snapshot exists.

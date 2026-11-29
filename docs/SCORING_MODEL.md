@@ -1,4 +1,4 @@
-Status: v1 draft for organizer review, updated 2026-11-27
+Status: v1 draft for organizer review, updated 2026-11-29
 
 Open fields: production per-level `max_points` values require organizer approval.
 Every number in this document is implemented in
@@ -125,6 +125,10 @@ The evaluator's decision paths (deterministic matcher, then evaluator jobs):
   go to the queue with priority 5. Never auto-penalized (INT-02).
 - duplicate. Award unit already claimed by the team. Status duplicate; no
   points; not invalid; no penalty.
+- A multi-location full match must cover distinct canonical locations. Repeating
+  one correct location cannot stand in for another required location.
+- A submission with multiple claimed award units receives evidence, review, and
+  functional-test components for each unit, not only one arbitrary claim.
 - Reviewer decisions from the queue (accept_full, accept_partial, duplicate,
   reject_invalid, unplanned_valid, needs_second_review) map to submission
   statuses and ledger effects as above. A needs_second_review decision closes
@@ -212,7 +216,11 @@ and deadline auto-submit rechecks the stage status after acquiring it, so no
 new score-affecting work can slip in after the release check. Release defaults
 and penalties are applied only during explicit publication, not during
 evaluation. The publication marker, feedback flags, and enqueue of the fresh
-public leaderboard snapshot commit together.
+public leaderboard snapshot commit together. Award rows are also constrained
+unique by submission, award unit and component, so concurrent review,
+test-result and release jobs cannot double-score a unit. Team penalties have
+no submission link; they appear in the team total and in the results
+`penalties` field, not inside each submission's points.
 
 ## 7. What is configurable, and when it freezes
 

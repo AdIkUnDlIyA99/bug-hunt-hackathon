@@ -29,9 +29,9 @@ def _expired_levels(session) -> list[dict]:
     rows = (
         session.execute(
             text(
-                "SELECT st.id, st.event_id, st.ordinal, st.ends_at, st.grace_seconds, st.config, st.status "
+                "SELECT st.id, st.event_id, st.ordinal, st.ends_at, st.ended_at, st.grace_seconds, st.config, st.status "
                 "FROM app.stages st JOIN app.events e ON e.id = st.event_id "
-                "WHERE st.kind = 'level' AND st.status IN ('active', 'paused') "
+                "WHERE st.kind = 'level' AND st.status IN ('active', 'paused', 'ended', 'evaluating') "
                 "AND st.ends_at IS NOT NULL AND e.status IN ('ready', 'live', 'closed')"
             )
         )
@@ -45,7 +45,14 @@ def _expired_levels(session) -> list[dict]:
             text("SELECT COALESCE(SUM(delta_seconds), 0) FROM app.time_adjustments WHERE stage_id = CAST(:s AS uuid)"),
             {"s": str(r["id"])},
         ).scalar_one()
-        eff_end = r["ends_at"] + timedelta(seconds=int(adj or 0) + int(r["grace_seconds"] or 0))
+        # The effective close is the scheduled deadline, or the actual end
+        # time when an organizer closed the stage early. A stage that was
+        # ended before the scanner ever saw it must not strand in-flight
+        # participants: the deadline promise still applies to it.
+        eff_close = r["ends_at"]
+        if r["ended_at"] is not None and r["ended_at"] < eff_close:
+            eff_close = r["ended_at"]
+        eff_end = eff_close + timedelta(seconds=int(adj or 0) + int(r["grace_seconds"] or 0))
         if now > eff_end:
             out.append(dict(r))
     return out
@@ -186,9 +193,13 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         )
         if (
             stage_state is None
-            or stage_state["status"] not in ("active", "paused")
+            or stage_state["status"] in ("released", "final")
             or stage_state["results_published_at"] is not None
         ):
+            # Publication closes the window; an end or evaluate transition
+            # racing this batch must not silently drop the remaining
+            # participants (their deadline had already passed when the scan
+            # enumerated them).
             return None
         now = s.execute(text("SELECT clock_timestamp()")).scalar_one()
         cfg = stage["config"] or {}

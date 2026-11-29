@@ -81,7 +81,11 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
         )
         if row is None:
             raise ApiError("NOT_FOUND")
-        if row["stage_status"] in ("released", "final") or row["results_published_at"] is not None:
+        # The publication marker, not the bare stage status, closes review
+        # work: a legacy released stage whose marker is still NULL must let
+        # reviewers resolve the backlog that blocks its re-release (migration
+        # 0010 deliberately does not backfill old rows).
+        if row["results_published_at"] is not None:
             raise ApiError(
                 "VALIDATION_ERROR", details={"decision": "Results have already been published for this stage."}
             )
@@ -217,7 +221,9 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
         )
         if row is None:
             raise ApiError("NOT_FOUND")
-        if row["stage_status"] in ("released", "final") or row["results_published_at"] is not None:
+        # Publication marker gate, mirroring claim_item: unpublished legacy
+        # released stages stay workable so their release blockers can clear.
+        if row["results_published_at"] is not None:
             raise ApiError(
                 "VALIDATION_ERROR",
                 details={"decision": "Results have already been published for this stage."},

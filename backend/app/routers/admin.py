@@ -665,6 +665,26 @@ def release_results(stage_id: str, body: dict, request: Request, p: Principal = 
         elif action == "release":
             if st["results_published_at"] is not None:
                 result["already_published"] = True
+                # Event-day recovery: if the publication transaction committed
+                # but its public snapshot job died, participants would see
+                # "No results published yet" forever. Re-arm the refresh.
+                fresh_snapshot = s.execute(
+                    text(
+                        "SELECT 1 FROM app.leaderboard_snapshots WHERE stage_id = CAST(:s AS uuid) "
+                        "AND visibility = 'public' AND created_at >= CAST(:p AS timestamptz) LIMIT 1"
+                    ),
+                    {"s": stage_id, "p": st["results_published_at"]},
+                ).first()
+                refresh_pending = s.execute(
+                    text(
+                        "SELECT 1 FROM app.jobs WHERE kind = 'refresh_leaderboard' "
+                        "AND payload ->> 'stage_id' = :s AND status IN ('queued', 'running') LIMIT 1"
+                    ),
+                    {"s": stage_id},
+                ).first()
+                if fresh_snapshot is None and refresh_pending is None:
+                    enqueue(s, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
+                    result["snapshot_refresh_queued"] = True
             else:
                 if st["status"] not in ("ended", "evaluating", "released", "final"):
                     raise ApiError(
@@ -709,6 +729,49 @@ def release_results(stage_id: str, body: dict, request: Request, p: Principal = 
             details={"reason": reason, **{k: v for k, v in result.items() if k != "ok"}},
         )
     return result
+
+
+@router.post("/admin/jobs/{job_id}/requeue")
+def requeue_dead_job(job_id: str, request: Request, p: Principal = Depends(step_up_verified)):
+    """Requeue one dead-lettered job (runbook: result-publication recovery).
+
+    The release barrier counts dead jobs as unfinished work by design. This
+    is the supported recovery action so an operator never edits app.jobs by
+    hand during an event. Handlers stay idempotent under redelivery.
+    """
+    if not _is_uuid(job_id):
+        raise ApiError("VALIDATION_ERROR", details={"job_id": "Provide a job id."})
+    with app_session() as s:
+        row = (
+            s.execute(
+                text("SELECT id, kind, status, attempts FROM app.jobs WHERE id = CAST(:j AS uuid) FOR UPDATE"),
+                {"j": job_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise ApiError("NOT_FOUND", details={"job_id": "No such job."})
+        if row["status"] != "dead":
+            raise ApiError("VALIDATION_ERROR", details={"job_id": f"Job is {row['status']}, not dead."})
+        s.execute(
+            text(
+                "UPDATE app.jobs SET status='queued', attempts=0, run_after=now(), lease_until=NULL, updated_at=now() "
+                "WHERE id = CAST(:j AS uuid)"
+            ),
+            {"j": job_id},
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="job.requeued",
+            entity_type="job",
+            entity_id=job_id,
+            request_id=request.state.request_id,
+            details={"kind": row["kind"], "previous_attempts": int(row["attempts"])},
+        )
+    return {"ok": True, "kind": row["kind"]}
 
 
 # --- teams and admin-managed participants -------------------------------------
@@ -1760,12 +1823,14 @@ def record_test_results(challenge_id: str, body: dict, request: Request, p: Prin
         )
         if stage_state is None:
             raise ApiError("NOT_FOUND")
-        if stage_state["status"] in ("released", "final") or stage_state["results_published_at"] is not None:
+        # Publication marker gate: an unpublished legacy released stage can
+        # still receive test results so its release blockers can clear.
+        if stage_state["results_published_at"] is not None:
             raise ApiError(
                 "VALIDATION_ERROR",
                 details={"tests": "Functional-test results cannot be added after publication."},
             )
-        if stage_state["status"] not in ("active", "paused", "ended", "evaluating"):
+        if stage_state["status"] not in ("active", "paused", "ended", "evaluating", "released", "final"):
             raise ApiError(
                 "VALIDATION_ERROR",
                 details={"tests": "Functional-test results can be recorded only during or after an active stage."},
@@ -1905,7 +1970,8 @@ def live_ops(event_id: str, p: Principal = Depends(require_organizer)):
         stages = (
             s.execute(
                 text(
-                    "SELECT id, name, kind, ordinal, status, starts_at, ends_at, config FROM app.stages WHERE event_id = CAST(:e AS uuid) "
+                    "SELECT id, name, kind, ordinal, status, starts_at, ends_at, config, results_published_at "
+                    "FROM app.stages WHERE event_id = CAST(:e AS uuid) "
                     "ORDER BY (kind = 'level') ASC, ordinal ASC"
                 ),
                 {"e": event_id},

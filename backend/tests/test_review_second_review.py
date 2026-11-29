@@ -117,6 +117,14 @@ def test_needs_second_review_creates_independent_review_task(client):
     second_claim = second_reviewer.post(f"/v1/review/items/{second_item_id}/claim")
     assert second_claim.status_code == 200, second_claim.text
 
+    # Chain termination: the second item must end in a terminal decision.
+    chained = second_reviewer.post(
+        f"/v1/review/items/{second_item_id}/decision",
+        json={"decision": "needs_second_review", "rubric": {}, "notes": "Try to chain a third review."},
+    )
+    assert chained.status_code == 422, chained.text
+    assert chained.json()["error"]["details"]["decision"] == "A second review cannot request another second review."
+
     second_decision = second_reviewer.post(
         f"/v1/review/items/{second_item_id}/decision",
         json={"decision": "accept_full", "rubric": {}, "notes": "Independent second review complete."},

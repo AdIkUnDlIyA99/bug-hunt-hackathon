@@ -77,7 +77,8 @@ jobs:
           - group: evaluator
             tests: >-
               tests/test_security_dependencies.py tests/test_evaluator_handlers.py
-              tests/test_results_release.py tests/test_evaluator_matching.py tests/test_matching.py
+              tests/test_results_release.py tests/test_release_barrier_and_late_mutations.py
+              tests/test_evaluator_matching.py tests/test_matching.py
           - group: participant
             tests: >-
               tests/test_participant_challenges.py

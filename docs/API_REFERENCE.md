@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-11-27
+Status: describes the implementation as of 2026-11-29
 
 # API Reference
 
@@ -117,14 +117,15 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 
 | Method, path | Auth | Notes |
 | --- | --- | --- |
-| POST `/v1/admin/events` | organizer | Body `{name, slug, starts_at?, duration_minutes=180, max_participants=50, max_teams=12, timezone="Asia/Kolkata"}` -> 201 `{event_id}`. Config embeds the provisional-capacity note (ADR-011) |
+| POST `/v1/admin/events` | organizer | Body `{name, slug, starts_at?, duration_minutes=180, max_participants=50, max_teams=12, timezone="Asia/Kolkata"}` -> 201 `{event_id}`. Duration must be positive; timezone is persisted. Config embeds the provisional-capacity note (ADR-011) |
 | POST `/v1/admin/events/{id}/status` | organizer | `{status}`; validated transition, readiness gate before `live` (422 with pending count), sets event window on going live |
 | POST `/v1/admin/events/{id}/config` | organizer | `{config, reason (5..500), freeze}`. Weights must sum to 1.0 (422 otherwise). Computes `rule_set_hash` = sha256 of canonical JSON; `freeze:true` snapshots the config onto the event (DAT-04) |
 | GET `/v1/admin/events/{id}/config/revisions` | organizer | Returns `{config_version, current_config, revisions[]}` with immutable version, config, hash, reason, created and frozen timestamps; latest 100 revisions |
 | GET `/v1/admin/events` | organizer | List with status, window, rules/config versions |
 | POST `/v1/admin/events/{id}/stages` | organizer | Body `{name, kind="main", grace_seconds=3, config?}`; merges `DEFAULT_STAGE_CONFIG`, computes the stage `rule_set_hash` -> 201 `{stage_id, rule_set_hash}` |
 | POST `/v1/admin/stages/{id}/control` | organizer | `{action: seal|arm|start|pause|resume|extend|end, reason, seconds?}`. Reason required (422). `extend` 1..3600 s. See state machine notes in SYSTEM_ARCHITECTURE.md Section 5.2 for the resume caveat |
-| POST `/v1/admin/stages/{id}/release` | organizer | `{action: evaluate|release, reason}`; Evaluate moves ended->evaluating only. Release requires step-up, checks queued/running/dead scoring jobs, unresolved submissions and required open reviews, then queues `release_feedback` with `publish=true`. The worker repeats the barrier under the stage lock, applies defaults/penalties and commits `feedback_released` plus `results_published_at`, then enqueues the public snapshot |
+| POST `/v1/admin/stages/{id}/release` | organizer + step-up | `{action: evaluate|release, reason}`; both actions require a fresh step-up. Evaluate moves ended->evaluating only. Release checks queued/running/dead scoring jobs, unresolved submissions and required open reviews, then queues `release_feedback` with `publish=true`. The worker repeats the barrier under the stage lock, applies defaults/penalties and commits `feedback_released` plus `results_published_at`, then enqueues the public snapshot. Releasing an already-published stage is idempotent (`already_published`) and re-arms the public snapshot refresh when no post-publication snapshot exists |
+| POST `/v1/admin/jobs/{job_id}/requeue` | organizer + step-up | Requeues one dead-lettered job (`attempts` reset, full retry budget) with an audit entry; 422 when the job is not dead, 404 when unknown. This is the supported recovery path when a dead job blocks result publication |
 | POST `/v1/admin/events/{id}/teams` | admin + step-up | `{name}` -> 201 `{team_id, join_code}`; event-row lock serializes capacity checks and enforces `max_teams` |
 | GET `/v1/admin/events/{id}/teams` | organizer | Event-scoped teams and member counts; join codes are never returned |
 | POST `/v1/admin/events/{id}/participants` | admin + step-up | `{email, name, team_id}` -> 201 `{participant_id, email, team_id, password_setup_required}`. Creates a participant account without a password, or assigns an existing passworded participant account to this event team. No invite or activation token is issued. Enforces the per-team member cap (config `max_team_members` = 6) -> 409 `TEAM_FULL` |
@@ -144,14 +145,14 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 | POST `/v1/admin/challenges/{id}/ground-truth/test-results` | organizer + step_up | `{submission_id, tests_passed, tests_total}`; enqueues `apply_test_results` (ADR-019); audit scope `scoring` |
 | POST `/v1/admin/events/{id}/announcements` | organizer | `{severity: info|warning|critical, body 3..1000}` |
 | POST `/v1/admin/events/{id}/time-adjustment` | organizer | `{stage_id, delta_seconds (nonzero, +/-86400 max), reason_code: ACCOMMODATION|OUTAGE|DEVICE_FAILURE|OTHER, user_id?}`; stage and optional active participant must belong to the event in the path (TIM-05) |
-| GET `/v1/admin/events/{id}/live` | organizer | Control room: submission status counts, team/participant counts, job queue `{oldest_queued_age_s, dead_letters}`, review backlog, stages, health probes, kill-switch state. `participants_online_estimate` is accounts-with-membership, not live presence |
+| GET `/v1/admin/events/{id}/live` | organizer | Control room: submission status counts, team/participant counts, job queue `{oldest_queued_age_s, dead_letters}`, review backlog, stages (including `results_published_at` so published vs pending is distinguishable), health probes, kill-switch state. `participants_online_estimate` is accounts-with-membership, not live presence |
 | GET `/v1/admin/events/{id}/readiness` | organizer | Checklist rows |
-| POST `/v1/admin/events/{id}/readiness/{key}` | organizer | `{state: checked|unchecked|na}`; gates the live transition |
+| POST `/v1/admin/events/{id}/readiness/{key}` | organizer | `{state: checked|unchecked|na}`; gates the live transition. Unknown event/key returns 404 |
 | GET `/v1/admin/audit/verify` | organizer | Recomputes the hash chain per scope: `{scope, entries, verified, broken_at|null, intact}` |
 | GET `/v1/admin/audit` | organizer | `?limit<=500&action=`; newest first, no actor_id in the listing projection |
 | GET `/v1/admin/events/{id}/export/{kind}` | organizer | `kind = results|submissions|ledger`; returns `{filename, content}` CSV text, computed on demand |
-| GET `/v1/admin/disputes` | organizer | All disputes with submission title/receipt |
-| POST `/v1/admin/disputes/{id}/resolve` | organizer | `{outcome: upheld|rejected, resolution, adjust_points?}`; upheld with `adjust_points` appends a `DISPUTE_UPHELD` ledger adjustment (never mutates old entries, DAT-05) |
+| GET `/v1/admin/disputes` | organizer | `?event_id=&limit=50&offset=0`; limit 1..100, newest first with deterministic ID tiebreak. Returns `{disputes, total, limit, offset}`; the organizer console pages through results with Load more |
+| POST `/v1/admin/disputes/{id}/resolve` | organizer | `{outcome: upheld|rejected, resolution, adjust_points?}`; adjustments must be finite and within the ledger numeric range. Upheld with `adjust_points` appends a `DISPUTE_UPHELD` ledger adjustment (never mutates old entries, DAT-05) |
 | POST `/v1/admin/adjustments` | admin + step-up | `{stage_id, team_id, points (nonzero, +/-10000 max), reason<=1000}` -> `MANUAL` ledger adjustment; stage and team must belong to the same event; audit scope `scoring` |
 | GET `/v1/admin/system/health` | organizer | DB probes, job counts by status, oldest queued age, profile, kill switches |
 

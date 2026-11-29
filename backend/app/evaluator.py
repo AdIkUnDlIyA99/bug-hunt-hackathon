@@ -229,7 +229,10 @@ def create_review_item(payload: dict) -> None:
             ),
             {"sid": submission_id},
         ).first()
-        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+        if stage is None or stage[1] is not None:
+            # The publication marker, not the bare stage status, closes work:
+            # a legacy released stage with a NULL marker stays workable so its
+            # release blockers can clear.
             return
         existing = session.execute(
             text("SELECT 1 FROM app.review_items WHERE submission_id = CAST(:sid AS uuid) AND status <> 'decided'"),
@@ -281,7 +284,8 @@ def verify_flag(payload: dict) -> None:
             text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
             {"s": str(sub["stage_id"])},
         ).first()
-        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+        if stage is None or stage[1] is not None:
+            # Publication marker gate (legacy released stages stay workable).
             return
         # Serialize retry detection with the team's other flag awards. A committed
         # bonus for this submission means this job delivery has already succeeded.
@@ -370,7 +374,8 @@ def apply_review_outcome(payload: dict) -> None:
             text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
             {"s": str(sub["stage_id"])},
         ).first()
-        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+        if stage is None or stage[1] is not None:
+            # Publication marker gate (legacy released stages stay workable).
             return
         review = (
             session.execute(
@@ -466,7 +471,8 @@ def apply_test_results(payload: dict) -> None:
             text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
             {"s": str(sub["stage_id"])},
         ).first()
-        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+        if stage is None or stage[1] is not None:
+            # Publication marker gate (legacy released stages stay workable).
             return
         claims = (
             session.execute(
@@ -689,6 +695,17 @@ def release_feedback(payload: dict) -> None:
             text(
                 "UPDATE app.stages SET results_published_at = COALESCE(results_published_at, now()) "
                 "WHERE id = CAST(:s AS uuid)"
+            ),
+            {"s": stage_id},
+        )
+        # Optional auto-accept confirmations are moot once the release default
+        # has been applied; close them so the reviewer queue never lists work
+        # that can no longer be decided.
+        session.execute(
+            text(
+                "UPDATE app.review_items ri SET status='decided' FROM app.submissions s "
+                "WHERE s.id = ri.submission_id AND s.stage_id = CAST(:s AS uuid) "
+                "AND ri.status <> 'decided' AND COALESCE(ri.reason, '') = 'auto_accept_confirm'"
             ),
             {"s": stage_id},
         )

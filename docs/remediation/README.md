@@ -2,7 +2,7 @@
 
 **Status:** In progress. This register is not an event-READY approval.  
 **Updated:** 2026-11-28  
-**PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62)  
+**PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62) (fork-internal remediation PR; the changes reach the upstream repository through [#52](https://github.com/architgore050/bug-hunt-hackathon/pull/52))  
 **Branch:** `remediation/2026-11-28-p0-p1`  
 **Merge base before synchronization:** `31720a807a5a2e1513d677673fe731b8a23c5cf6`  
 **Main synchronized from:** `bf34173a499e077a1bac3fd4e44c001ef8dd034d`  

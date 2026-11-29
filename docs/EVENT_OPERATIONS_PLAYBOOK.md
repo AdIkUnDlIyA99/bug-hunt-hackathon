@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-11-22
+Status: describes the implementation as of 2026-11-29
 
 # Event Operations Playbook (Fall Back, 6 December 2026)
 
@@ -243,7 +243,9 @@ Receipts issued before the outage remain valid.
 Symptoms: evaluation jobs fail and retry with backoff (10, 60, 300, 900
 seconds) and eventually dead-letter; participants keep submitting fine.
 Response: no participant impact while it is brief. Restore gt access, then
-requeue dead evaluation jobs after confirming the handler state. The matcher
+requeue dead evaluation jobs after confirming the handler state, using the
+step-up-protected `POST /v1/admin/jobs/{job_id}/requeue` endpoint (find the
+job id in the live-ops dead-letter view or System health). The matcher
 is a pure function of report, ground truth revision, rule set, and claims, so
 replays are safe.
 
@@ -313,7 +315,9 @@ through the admin roster.
 4. Clear required review work. Submissions in needs_review/in_review and
    open review items other than optional auto-accept confirmation must be
    resolved. Queued, running or dead-lettered scoring jobs also block release.
-   Recover or replay failed jobs; do not treat a dead-letter as completed.
+   Recover a dead-lettered job with the step-up-protected
+   `POST /v1/admin/jobs/{job_id}/requeue` after confirming the handler state;
+   do not treat a dead-letter as completed.
 5. Release: confirm the Step-Up panel still shows a recent
    confirmation, then use Release row, Release results:
    `POST /v1/admin/stages/{stage_id}/release` with `{"action": "release"}`.

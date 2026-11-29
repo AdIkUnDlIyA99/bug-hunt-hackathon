@@ -1,8 +1,8 @@
 # Admin Console Gaps Specification
 
 **Status:** Proposed  
-**Last verified against:** `remediation/2026-11-28-p0-p1`  
-**Verification date:** 2026-11-28  
+**Last verified against:** `main` (PR #52 head)  
+**Verification date:** 2026-11-29  
 **Purpose:** Specify the requested admin capabilities that are missing or only partially exposed in the current application. This is a requirements document, not a claim that the features below have been implemented.
 
 ## 1. Current capability assessment
@@ -15,7 +15,7 @@
 | Delete an account | **Not available as full account deletion** | Admins can remove a participant from an event. The team-membership row is removed and, when it was the user's last membership, sessions are revoked. The user row is retained for audit and score-ledger references. |
 | Create participant accounts from CSV | **Not available** | The admin form creates one participant at a time. CSV export exists, but there is no CSV import or bulk-registration workflow. |
 | Admin password reset | **Partial** | The Participants screen can reset participant passwords. The backend reset endpoint accepts another user's ID, but the console has no staff directory or staff reset workflow. Self-reset through this admin endpoint is rejected. |
-| Create new admin accounts | **Available, with a server-side hardening gap** | The staff registration form supports reviewer, organizer and admin roles. The UI requires a recent password confirmation. The registration API currently checks the admin role but does not independently enforce step-up. |
+| Create new admin accounts | **Available** | The staff registration form supports reviewer, organizer and admin roles. The API enforces the admin role and a fresh step-up confirmation server-side (backend/app/routers/auth.py register dependency). |
 | Configure evaluation content: repositories, questions, flags, side quests | **Partial** | Admins can create challenge versions with a title and Markdown instructions, upload inert source files, freeze and publish versions, create ground-truth bugs, create/edit flags and manually record test results. Repo-option data and APIs exist, but there is no complete admin repo-option editor. There is no structured side-quest authoring workflow. |
 | Change scores for bad practice | **Partial** | Admins can append positive or negative manual score adjustments with a reason and step-up confirmation. There is no structured misconduct case, evidence, review or penalty-policy workflow. |
 | Detect Ctrl+C/Ctrl+V and Ctrl+Shift+I, then notify admins | **Not available** | No participant browser-event telemetry or admin alert feed is implemented. Copy/paste events can be observed in the active page on a best-effort basis. A web page cannot reliably determine whether browser developer tools actually opened. |
@@ -348,7 +348,7 @@ Implement limited, privacy-preserving telemetry on participant pages.
 
 | Phase | Scope | Reason |
 |---|---|---|
-| 1 | CSV participant import; backend step-up enforcement for staff registration; staff directory/reset | Immediate admin workload and account security |
+| 1 | CSV participant import; staff directory/reset | Immediate admin workload and account security |
 | 2 | Event-wide deadline control; real host/worker metrics and alerts | Operational readiness during a live event |
 | 3 | Repo-option editor; structured questions; side-quest editor and readiness validation | Complete the four-level event authoring workflow |
 | 4 | Misconduct cases and policy-based penalties | Fair, explainable score enforcement |

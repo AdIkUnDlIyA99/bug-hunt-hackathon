@@ -1,7 +1,10 @@
 """Leaderboard and results (spec LBD-01/RES-01).
 
-Visibility follows the frozen stage config: hidden | frozen (delayed snapshots)
-| live. Participants never see other participants' reports or per-bug detail.
+Participant visibility is gated by publication completion: nothing is shown
+until the stage is released/final with a non-null results_published_at
+marker. The configured modes (hidden | frozen with delayed snapshots | live)
+shape what is visible after publication. Participants never see other
+participants' reports or per-bug detail.
 """
 
 from __future__ import annotations

@@ -132,4 +132,4 @@ gt_bugs 1--* gt_locations / gt_aliases / gt_test_cases
 | Who writes gt | `gt_admin` sessions in `routers/admin.py` gt endpoints (step-up required, pre-seal only) and `backend/seed.py` |
 | Cross-team data access | Every participant query filters by `author_id`/`team_id` from the token; UUIDv7 ids are not enumerable |
 | Score mutation | None; append-only ledger plus reversal/adjustment entries |
-| Verdict leakage | `submissions.feedback_released` gates every participant-facing verdict field |
+| Verdict leakage | Participant verdict fields require `submissions.feedback_released`, the stage being released/final, and a non-null `stages.results_published_at` publication marker |
