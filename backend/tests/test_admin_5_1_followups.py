@@ -683,7 +683,7 @@ class TestF_C_12_TestResultsReferences:
 
     def test_unsupported_submission_kind_is_rejected(self, client):
         oc = _stepped_up(client)
-        challenge = _q("SELECT id FROM app.challenge_versions ORDER BY created_at LIMIT 1", one=True)["id"]
+        challenge = _q("SELECT id FROM app.challenge_versions WHERE slug = 'papyrus'", one=True)["id"]
         for kind in ("ctf_flag", "level_artifact"):
             sub = _make_submission(kind=kind)
             r = oc.post(

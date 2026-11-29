@@ -15,9 +15,10 @@ SORT_COLUMNS = {
     "created_at": "n.created_at",
 }
 
-# ECMAScript WhiteSpace + <USP> (Zs category), including U+FEFF. Python's
-# ``\s`` also covers characters JS does not trim, such as U+0085 and U+001C.
-_JS_WHITESPACE = r"[ \t\v\f\r\n\u00a0\ufeff\u1680\u2000-\u200a\u202f\u205f\u3000]"
+# ECMAScript WhiteSpace + <USP> (Zs category), including U+FEFF, plus the
+# LineTerminators U+2028/U+2029 that parseInt trims. Python's ``\s`` also
+# covers characters JS does not trim, such as U+0085 and U+001C.
+_JS_WHITESPACE = r"[ \t\v\f\r\n\u00a0\ufeff\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
 _PARSE_INT_RE = re.compile(rf"{_JS_WHITESPACE}*([+-]?[0-9]+)")
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from http.middleware.validate import _js_trim
 from typing import Any
 from urllib.parse import unquote
 
@@ -30,8 +31,8 @@ def parse_cookies(header: str | None) -> dict[str, str]:
         idx = part.find("=")
         if idx == -1:
             continue
-        key = part[:idx].strip()
-        value = part[idx + 1 :].strip()
+        key = _js_trim(part[:idx])
+        value = _js_trim(part[idx + 1 :])
         if not key:
             continue
         try:

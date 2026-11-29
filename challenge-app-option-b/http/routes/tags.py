@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from http.middleware.query import query_value
 from http.middleware.require_auth import require_auth
 from http.middleware.validate import http_error, require_int, require_string
 from http.serializers import serialize_note_summary
@@ -39,6 +40,7 @@ def create_tag(
 
 
 @router.post("/{tagId}/notes")
+@router.post("/{tagId}/notes/")
 def attach_tag(
     tagId: str,
     user: dict[str, Any] = Depends(require_auth),
@@ -61,12 +63,13 @@ def attach_tag(
 
 
 @router.get("/{tagId}/notes")
+@router.get("/{tagId}/notes/")
 def list_notes_by_tag(tagId: str, request: Request) -> dict[str, Any]:
     db = open_db()
     tag_id = require_int(tagId, "tag id")
     tag = tags_queries.get_tag(db, tag_id)
     if not tag:
         raise http_error(404, "tag_not_found", "No tag with that id.")
-    limit = clamp_limit(request.query_params.get("limit"), env.page_limit)
+    limit = clamp_limit(query_value(request, "limit"), env.page_limit)
     rows = tags_queries.list_notes_by_tag(db, tag["id"], limit)
     return {"tag": dict(tag), "notes": [serialize_note_summary(row) for row in rows]}

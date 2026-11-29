@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from http.middleware.query import query_value
 from http.middleware.require_auth import require_auth
 from http.middleware.validate import require_int
 from http.serializers import serialize_note, serialize_note_summary
@@ -21,14 +22,14 @@ router = APIRouter(prefix="/api/notes")
 @router.get("/")
 def list_notes(request: Request) -> dict[str, Any]:
     db = open_db()
-    limit = clamp_limit(request.query_params.get("limit"), env.page_limit)
-    offset = clamp_offset(request.query_params.get("page"), limit)
+    limit = clamp_limit(query_value(request, "limit"), env.page_limit)
+    offset = clamp_offset(query_value(request, "page"), limit)
     rows = notes_service.list_notes(
         db,
         {
-            "subject": request.query_params.get("subject"),
-            "sort": request.query_params.get("sort"),
-            "order": request.query_params.get("order"),
+            "subject": query_value(request, "subject"),
+            "sort": query_value(request, "sort"),
+            "order": query_value(request, "order"),
             "limit": limit,
             "offset": offset,
         },
@@ -37,14 +38,16 @@ def list_notes(request: Request) -> dict[str, Any]:
 
 
 @router.get("/mine")
+@router.get("/mine/")
 def list_mine(request: Request, user: dict[str, Any] = Depends(require_auth)) -> dict[str, Any]:
     db = open_db()
-    limit = clamp_limit(request.query_params.get("limit"), env.page_limit)
+    limit = clamp_limit(query_value(request, "limit"), env.page_limit)
     rows = notes_service.list_mine(db, {"author_id": user["id"], "limit": limit})
     return {"notes": [serialize_note_summary(row) for row in rows], "page": {"limit": limit}}
 
 
 @router.get("/{id}")
+@router.get("/{id}/")
 def get_note(id: str) -> dict[str, Any]:
     db = open_db()
     note_id = require_int(id, "note id")
@@ -65,6 +68,7 @@ def create_note(
 
 
 @router.put("/{id}")
+@router.put("/{id}/")
 def update_note(
     id: str,
     user: dict[str, Any] = Depends(require_auth),
@@ -77,6 +81,7 @@ def update_note(
 
 
 @router.delete("/{id}")
+@router.delete("/{id}/")
 def delete_note(id: str, user: dict[str, Any] = Depends(require_auth)) -> Response:
     db = open_db()
     note_id = require_int(id, "note id")

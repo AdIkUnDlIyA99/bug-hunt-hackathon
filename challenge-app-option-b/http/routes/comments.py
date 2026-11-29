@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/comments")
 
 
 @router.get("/{noteId}")
+@router.get("/{noteId}/")
 def list_comments(noteId: str) -> dict[str, Any]:
     db = open_db()
     note_id = require_int(noteId, "note id")
@@ -38,6 +39,7 @@ def create_comment(
 
 
 @router.put("/{id}")
+@router.put("/{id}/")
 def edit_comment(
     id: str,
     user: dict[str, Any] = Depends(require_auth),
@@ -53,6 +55,7 @@ def edit_comment(
 
 
 @router.delete("/{id}")
+@router.delete("/{id}/")
 def delete_comment(id: str, user: dict[str, Any] = Depends(require_auth)) -> Response:
     db = open_db()
     comment_id = require_int(id, "comment id")

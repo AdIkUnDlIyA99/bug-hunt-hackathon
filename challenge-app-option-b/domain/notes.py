@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from http.middleware.validate import _js_string_falsy, http_error
+from http.middleware.validate import _js_string_falsy, _js_trim, http_error
 
 SUBJECT_SLUGS = ["networks", "databases", "algorithms", "systems"]
 
@@ -18,7 +18,7 @@ _OCTAL_NUMBER_RE = re.compile(r"[+-]?0[oO][0-7]+")
 
 
 def title_case(raw: object) -> str:
-    value = _js_string_falsy(raw).strip()
+    value = _js_trim(_js_string_falsy(raw))
     if not value:
         return ""
     return value[0].upper() + value[1:]
@@ -30,7 +30,7 @@ def subject_label(slug: object) -> str:
 
 def normalize_subject(raw: object) -> str:
     """The single gate between request input and a stored subject slug."""
-    slug = _js_string_falsy(raw).strip().lower()
+    slug = _js_trim(_js_string_falsy(raw)).lower()
     if slug not in SUBJECT_SLUGS:
         raise http_error(400, "subject_invalid", f"Unknown subject: {slug or '(empty)'}")
     return slug
@@ -71,8 +71,8 @@ def trusted_author_id(value: object) -> int | None:
 
 def sanitize_note_input(raw: dict) -> dict:
     return {
-        "title": _js_string_falsy(raw.get("title")).strip(),
-        "body": _js_string_falsy(raw.get("body")).strip(),
+        "title": _js_trim(_js_string_falsy(raw.get("title"))),
+        "body": _js_trim(_js_string_falsy(raw.get("body"))),
         "subject": normalize_subject(raw.get("subject")),
         "author_id": trusted_author_id(raw.get("author_id")),
     }

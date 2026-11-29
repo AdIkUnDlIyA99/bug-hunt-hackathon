@@ -17,6 +17,12 @@ MAX_SAFE_INTEGER = 9007199254740991
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _CANONICAL_INT_RE = re.compile(r"^[1-9][0-9]*$")
 
+# ECMAScript WhiteSpace + <USP> (including U+FEFF) plus the LineTerminators
+# LF, CR, U+2028 and U+2029. Python's ``\s`` also strips U+0085 and U+001C..U+001F,
+# which JavaScript keeps, so request input must not use ``str.strip()``.
+_JS_WHITESPACE = r"[ \t\v\f\r\n\u00a0\ufeff\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+_JS_TRIM_RE = re.compile(rf"^{_JS_WHITESPACE}+|{_JS_WHITESPACE}+$")
+
 
 class ApiError(Exception):
     """An error with an HTTP status, a stable code and a client-safe detail."""
@@ -53,6 +59,8 @@ def _js_string(value: object) -> str:
         return value
     if isinstance(value, (list, tuple)):
         return ",".join("" if item is None else _js_string(item) for item in value)
+    if isinstance(value, dict):
+        return "[object Object]"
     return str(value)
 
 
@@ -77,6 +85,14 @@ def _js_nullish_string(value: object) -> str:
     return "" if value is None else _js_string(value)
 
 
+def _js_trim(value: str) -> str:
+    """Mirror JavaScript ``String.prototype.trim()``.
+
+    Unlike ``str.strip()`` this removes U+FEFF but keeps U+0085 and U+001C..U+001F.
+    """
+    return _JS_TRIM_RE.sub("", value)
+
+
 def _js_length(value: str) -> int:
     """Mirror JavaScript ``String.length`` in UTF-16 code units.
 
@@ -88,7 +104,7 @@ def _js_length(value: str) -> int:
 
 def require_string(value: object, field: str, min: int = 1, max: int = 200) -> str:
     """Trim a string field and enforce inclusive length bounds."""
-    raw = _js_nullish_string(value).strip()
+    raw = _js_trim(_js_nullish_string(value))
     length = _js_length(raw)
     if length < min:
         raise http_error(400, "field_invalid", f"{field} must be at least {min} characters.")
@@ -99,7 +115,7 @@ def require_string(value: object, field: str, min: int = 1, max: int = 200) -> s
 
 def require_email(value: object) -> str:
     """Trim and lowercase an email address, then check its shape."""
-    raw = _js_nullish_string(value).strip().lower()
+    raw = _js_trim(_js_nullish_string(value)).lower()
     if not _EMAIL_RE.match(raw):
         raise http_error(400, "email_invalid", "That does not look like an email address.")
     return raw

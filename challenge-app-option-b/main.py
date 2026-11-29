@@ -19,7 +19,7 @@ from config import env
 from db.client import open_db
 from db.seeds.campus import seed_if_empty
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from workers.digest import start_worker, stop_worker
@@ -89,6 +89,16 @@ class RequestContextMiddleware:
                 if not message.get("more_body", False):
                     break
             body = b"".join(chunks)
+        else:
+            # express.json ignores non-JSON media types. Consume the real body
+            # so no http.request message stays queued for the inner
+            # BaseHTTPMiddleware/StaticFiles stream, then replay an empty one.
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return
+                if not message.get("more_body", False):
+                    break
 
         delivered = False
 
@@ -160,16 +170,39 @@ def create_app() -> FastAPI:
             if isinstance(route, APIRoute) and "GET" in route.methods:
                 route.methods.add("HEAD")
 
+    # Snapshot the declared API routes before the fallback routes are added.
+    # Express answers OPTIONS from the routes it declared, not from its final
+    # 404 middleware, so the catch-all and the OPTIONS handler below are excluded.
+    declared_api_routes = tuple(route for router in routers for route in router.routes if isinstance(route, APIRoute))
+
     # A path with the wrong HTTP method is still an unmatched path in Option
     # A. StaticFiles would answer 405, so catch those methods here and keep
     # the hand-built 404 envelope.
     @app.api_route(
         "/{path:path}",
-        methods=["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"],
+        methods=["POST", "PUT", "PATCH", "DELETE", "TRACE"],
         include_in_schema=False,
     )
     def unmatched_method(path: str) -> None:
         raise http_error(404, "not_found", "No such route.")
+
+    # Express auto-answers OPTIONS for declared paths with the methods of
+    # every matching route, in registration order with HEAD after GET.
+    @app.api_route("/{path:path}", methods=["OPTIONS"], include_in_schema=False)
+    async def options_for_declared_route(request: Request, path: str) -> Any:
+        allowed: list[str] = []
+        for route in declared_api_routes:
+            if not route.path_regex.match(request.scope["path"]):
+                continue
+            ordered = [method for method in ("GET", "HEAD") if method in route.methods]
+            ordered.extend(sorted(route.methods - {"GET", "HEAD"}))
+            for method in ordered:
+                if method not in allowed:
+                    allowed.append(method)
+        if not allowed:
+            raise http_error(404, "not_found", "No such route.")
+        value = ",".join(allowed)
+        return PlainTextResponse(value, status_code=200, headers={"Allow": value})
 
     # Unmatched GET and HEAD paths fall through to this root mount;
     # StaticFiles raises a 404 that the registered handler renders as the

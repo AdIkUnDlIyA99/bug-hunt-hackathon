@@ -13,6 +13,10 @@ def test_cold_and_warm_starts_answer_identically() -> None:
         assert cold_health.status == 200
         assert cold_health.body["db"] == "ok"
 
+        asset = app.client.get("/app.js")
+        assert asset.status_code == 200
+        assert len(asset.content) > 0, "static assets must be delivered in full"
+
         cold_notes = app.call("GET", "/api/notes")
         assert cold_notes.status == 200
         assert len(cold_notes.body["notes"]) == 12
