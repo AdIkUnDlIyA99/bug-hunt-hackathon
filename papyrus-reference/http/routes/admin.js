@@ -6,6 +6,7 @@ const { requireAdmin } = require("../middleware/require-auth");
 const usersQueries = require("../../db/queries/users");
 const notesQueries = require("../../db/queries/notes");
 const commentsQueries = require("../../db/queries/comments");
+const adminQueries = require("../../db/queries/admin");
 
 const router = express.Router();
 
@@ -18,14 +19,10 @@ router.get("/overview", requireAdmin, (req, res, next) => {
       users: usersQueries.countUsers(db),
       notes: notesQueries.countNotes(db),
       comments: commentsQueries.countComments(db),
-      pending_outbox: db.prepare("SELECT count(*) AS n FROM outbox WHERE processed_at IS NULL").get().n,
+      pending_outbox: adminQueries.countPendingOutbox(db),
     };
-    const notices = db
-      .prepare("SELECT id, title, body, created_at FROM notices ORDER BY id DESC LIMIT 10")
-      .all();
-    const digest = db
-      .prepare("SELECT recipient_id, note_title, comment_count, period_end FROM digests ORDER BY id DESC LIMIT 10")
-      .all();
+    const notices = adminQueries.listNotices(db);
+    const digest = adminQueries.listDigest(db);
     return res.json({ overview: { counts, notices, digest, generated_by: "papyrus-admin/2.0" } });
   } catch (err) {
     return next(err);
@@ -35,7 +32,7 @@ router.get("/overview", requireAdmin, (req, res, next) => {
 router.get("/queue", requireAdmin, (req, res, next) => {
   try {
     const db = openDb();
-    const queue = db.prepare("SELECT * FROM moderation_queue WHERE status = 'open' ORDER BY id DESC").all();
+    const queue = adminQueries.listOpenModeration(db);
     return res.json({ queue });
   } catch (err) {
     return next(err);

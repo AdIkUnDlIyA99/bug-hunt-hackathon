@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const env = require("../config/env");
 const { initSchema } = require("./migrate");
 
 // One sqlite connection per process, opened lazily on first use. The file
@@ -11,7 +12,7 @@ const { initSchema } = require("./migrate");
 let singleton = null;
 
 function resolveDbFile() {
-  const file = process.env.PAPYRUS_DB || "data/papyrus.sqlite";
+  const file = env.databaseFile;
   if (file === ":memory:" || file.startsWith("file:")) {
     return file;
   }
@@ -32,12 +33,17 @@ function openDb() {
   return db;
 }
 
-// Test helper: forget the cached connection so the next openDb() starts fresh.
-function resetDbForTest() {
+// Close the cached connection. The next openDb() starts fresh.
+function closeDb() {
   if (singleton) {
     singleton.close();
     singleton = null;
   }
 }
 
-module.exports = { openDb, resetDbForTest };
+// Test helper: forget the cached connection so the next openDb() starts fresh.
+function resetDbForTest() {
+  closeDb();
+}
+
+module.exports = { openDb, closeDb, resetDbForTest };

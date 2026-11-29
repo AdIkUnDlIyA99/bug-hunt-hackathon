@@ -18,7 +18,14 @@ function parseCookies(header) {
     const key = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
     if (key) {
-      jar[key] = decodeURIComponent(value);
+      try {
+        jar[key] = decodeURIComponent(value);
+      } catch (err) {
+        // One bad percent escape must not take down the whole request.
+        if (!(err instanceof URIError)) {
+          throw err;
+        }
+      }
     }
   }
   return jar;

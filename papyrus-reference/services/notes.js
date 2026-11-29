@@ -43,12 +43,13 @@ function getNote(db, noteId) {
   return note;
 }
 
-function listNotes(db, { subject, sort, order, limit }) {
+function listNotes(db, { subject, sort, order, limit, offset }) {
   return notesQueries.listNotes(db, {
     subject: subject ? notesDomain.normalizeSubject(subject) : null,
     sort,
     order,
     limit,
+    offset,
   });
 }
 

@@ -24,10 +24,7 @@ router.get("/:noteId", (req, res, next) => {
 router.post("/", requireAuth, (req, res, next) => {
   try {
     const db = openDb();
-    const noteId = Number.parseInt(req.body.note_id, 10);
-    if (!Number.isInteger(noteId) || noteId <= 0) {
-      return res.status(400).json({ error: "note_id_invalid", detail: "note_id must be a positive integer." });
-    }
+    const noteId = requireInt(req.body.note_id, "note id", "note_id_invalid");
     const comment = commentsService.createComment(db, { noteId, authorId: req.user.id, body: req.body.body });
     return res.status(201).json({ comment: serializeComment(comment) });
   } catch (err) {

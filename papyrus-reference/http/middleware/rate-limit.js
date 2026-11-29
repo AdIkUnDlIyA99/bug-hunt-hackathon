@@ -23,7 +23,7 @@ function rateLimit(req, res, next) {
   if (bucket.count > MAX_REQUESTS_PER_WINDOW) {
     const retryAfterS = Math.ceil((WINDOW_MS - (now - bucket.startedAt)) / 1000);
     res.setHeader("Retry-After", String(retryAfterS));
-    return res.status(429).json({ error: "rate_limited", detail: "Too many attempts; slow down." });
+    return res.status(429).json({ error: "rate_limited", detail: "Too many attempts; slow down.", request_id: req.id });
   }
   return next();
 }

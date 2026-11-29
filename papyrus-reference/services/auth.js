@@ -19,6 +19,7 @@ function register(db, { email, name, password }) {
     passwordHash: authDomain.hashPassword(cleanPassword),
     isAdmin: false,
   });
+  usersQueries.deleteExpiredSessions(db);
   return user;
 }
 
@@ -28,6 +29,7 @@ function login(db, { email, password }) {
   if (!user || !authDomain.verifyPassword(String(password ?? ""), user.password_hash)) {
     throw httpError(401, "bad_credentials", "Email or password did not match.");
   }
+  usersQueries.deleteExpiredSessions(db);
   return user;
 }
 
