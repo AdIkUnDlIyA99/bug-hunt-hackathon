@@ -20,7 +20,7 @@ import uuid
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -1178,7 +1178,14 @@ def admin_reset_user_password(
 
 
 @router.get("/admin/events/{event_id}/participants")
-def list_participants(event_id: str, p: Principal = Depends(require_organizer)):
+def list_participants(
+    event_id: str,
+    search: str | None = Query(default=None, min_length=1, max_length=160),
+    team_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    p: Principal = Depends(require_organizer),
+):
     with app_session() as s:
         if (
             s.execute(
@@ -1188,6 +1195,23 @@ def list_participants(event_id: str, p: Principal = Depends(require_organizer)):
             is None
         ):
             raise ApiError("NOT_FOUND")
+        filters = ["t.event_id = CAST(:e AS uuid)", "u.role = 'participant'"]
+        params: dict[str, object] = {"e": event_id, "limit": limit, "offset": offset}
+        if search:
+            filters.append("(u.name ILIKE :search OR u.email ILIKE :search)")
+            params["search"] = f"%{search.strip()}%"
+        if team_id:
+            filters.append("t.id = CAST(:team AS uuid)")
+            params["team"] = team_id
+        where = " AND ".join(filters)
+        total = s.execute(
+            text(
+                "SELECT count(DISTINCT u.id) "
+                "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                "JOIN app.users u ON u.id = tm.user_id WHERE " + where
+            ),
+            params,
+        ).scalar_one()
         rows = (
             s.execute(
                 text(
@@ -1195,15 +1219,14 @@ def list_participants(event_id: str, p: Principal = Depends(require_organizer)):
                     "(u.password_hash IS NOT NULL) AS password_set, u.created_at "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.users u ON u.id = tm.user_id "
-                    "WHERE t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
-                    "ORDER BY u.email LIMIT 500"
+                    "WHERE " + where + " ORDER BY lower(u.email), u.id LIMIT :limit OFFSET :offset"
                 ),
-                {"e": event_id},
+                params,
             )
             .mappings()
             .all()
         )
-    return {"participants": [dict(r) for r in rows]}
+    return {"participants": [dict(r) for r in rows], "total": int(total), "limit": limit, "offset": offset}
 
 
 # --- challenges ----------------------------------------------------------------

@@ -576,6 +576,39 @@ def test_team_creation_enforces_event_cap_and_audits_only_created_teams(client):
     assert all(_audit_count("team.created", body["team_id"]) == 1 for body in created)
 
 
+def test_organizer_participant_listing_supports_search_team_filter_and_pagination(client):
+    admin = _staff(client, "admin@example.com", step_up=True)
+    event_id = _create_event(admin, max_participants=8)
+    teams = [
+        admin.post(f"/v1/admin/events/{event_id}/teams", json={"name": name}).json()["team_id"]
+        for name in ("Filter Team A", "Filter Team B")
+    ]
+    for index, team_id in enumerate(teams):
+        response = admin.post(
+            f"/v1/admin/events/{event_id}/participants",
+            json={
+                "email": f"filter-{index}@example.com",
+                "name": f"Filter Person {index}",
+                "team_id": team_id,
+            },
+        )
+        assert response.status_code == 201, response.text
+
+    organizer = _staff(client)
+    base = organizer.get(f"/v1/admin/events/{event_id}/participants?limit=1&offset=0")
+    assert base.status_code == 200, base.text
+    assert base.json()["total"] == 2
+    assert len(base.json()["participants"]) == 1
+    assert base.json()["limit"] == 1 and base.json()["offset"] == 0
+
+    filtered = organizer.get(
+        f"/v1/admin/events/{event_id}/participants?search=Person%201&team_id={teams[1]}"
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["participants"][0]["email"] == "filter-1@example.com"
+
+
 def test_admin_managed_participant_registration_replaces_invites(client):
     from app.db import app_session
 
