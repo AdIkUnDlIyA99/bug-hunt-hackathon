@@ -143,7 +143,8 @@ def test_evaluation_does_not_publish_results_or_live_leaderboard(client):
     hidden_level = next(level for level in hidden_team_score.json()["levels"] if level["level_no"] == 99)
     assert hidden_level["evaluation_status"] == "not_released"
     assert hidden_level["components"] == {}
-    assert hidden_level["score"] == 0.0
+    # REM-009: score is None (not 0.0) when the stage is not released.
+    assert hidden_level["score"] is None
 
     # Simulate the organizer's explicit release transition, then run its job.
     with app_session() as s:
@@ -274,7 +275,9 @@ def test_participant_total_counts_penalty_once(client):
     assert payload["released"] is True
     assert payload["total"] == 80.0
     assert payload["penalties"] == -20.0
-    assert payload["by_component"]["penalty"] == -20.0
+    # REM-010: penalties are reported as a separate subtotal, NOT included
+    # in by_component (so components + penalties reconciles to total).
+    assert "penalty" not in payload["by_component"]
 
 
 def test_participant_cannot_read_another_events_published_leaderboard(client):

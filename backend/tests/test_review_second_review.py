@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from conftest import STAFF_PW, login, participant_client
+from conftest import STAFF_PW, login, participant_client, worker_drain
 from sqlalchemy import text
 
 
@@ -125,6 +125,12 @@ def test_needs_second_review_creates_independent_review_task(client):
         json={"decision": "accept_full", "rubric": {}, "notes": "Independent second review complete."},
     )
     assert second_decision.status_code == 200, second_decision.text
+
+    # REM-012: the first item was reopened by the needs_second_review decision;
+    # the apply_review_outcome worker (enqueued by the second reviewer's
+    # accept_full) closes all open items for this submission. Drain so the
+    # first item is terminalized before the final-state assertions.
+    worker_drain()
 
     with app_session() as s:
         final_status = s.execute(
