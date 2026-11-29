@@ -21,6 +21,97 @@ from .db import app_session, uuid7
 RETRY_BACKOFF_S = [10, 60, 300, 900]
 
 
+def stage_release_blockers(session: Session, stage_id: str) -> dict[str, int]:
+    """Return work that must finish before participant feedback can be published.
+
+    Job rows stay active until their handler's database transaction has committed.
+    Including queued, running, and dead jobs makes this a fail-closed barrier for
+    at-least-once delivery: an expired or dead scoring task must be requeued
+    through the step-up requeue endpoint before the event can publish a partial
+    ledger.
+
+    Level stages additionally count the participants the deadline scanner
+    still owes a submission (``auto_submit``): publication must not drop the
+    promised auto-submissions of in-flight participants. The count mirrors
+    ``auto_submit._pending_participants`` and is deliberately time-unconditional
+    so a release during the grace window also waits for the scanner.
+    """
+    pending_jobs = int(
+        session.execute(
+            text(
+                "SELECT count(*) FROM app.jobs j "
+                "WHERE j.status IN ('queued', 'running', 'dead') AND ("
+                "  (j.kind IN ('evaluate_submission', 'evaluate_level_submission', "
+                "               'verify_flag', 'apply_review_outcome', 'apply_test_results') "
+                "   AND EXISTS (SELECT 1 FROM app.submissions s "
+                "               WHERE s.id::text = j.payload ->> 'submission_id' "
+                "                 AND s.stage_id = CAST(:s AS uuid))) "
+                "  OR (j.kind = 'create_review_item' "
+                "      AND COALESCE(j.payload ->> 'reason', '') <> 'auto_accept_confirm' "
+                "      AND EXISTS (SELECT 1 FROM app.submissions s "
+                "                  WHERE s.id::text = j.payload ->> 'submission_id' "
+                "                    AND s.stage_id = CAST(:s AS uuid))) "
+                "  OR (j.kind = 'release_feedback' "
+                "      AND j.payload ->> 'stage_id' = :stage_id "
+                "      AND COALESCE(j.payload ->> 'publish', 'false') <> 'true')"
+                ")"
+            ),
+            {"s": stage_id, "stage_id": stage_id},
+        ).scalar_one()
+    )
+    unresolved_submissions = int(
+        session.execute(
+            text(
+                "SELECT count(*) FROM app.submissions "
+                "WHERE stage_id = CAST(:s AS uuid) AND status IN ('needs_review', 'in_review')"
+            ),
+            {"s": stage_id},
+        ).scalar_one()
+    )
+    open_review_items = int(
+        session.execute(
+            text(
+                "SELECT count(*) FROM app.review_items ri "
+                "JOIN app.submissions s ON s.id = ri.submission_id "
+                "WHERE s.stage_id = CAST(:s AS uuid) AND ri.status <> 'decided' "
+                "AND COALESCE(ri.reason, '') <> 'auto_accept_confirm'"
+            ),
+            {"s": stage_id},
+        ).scalar_one()
+    )
+    # Keep in sync with auto_submit._pending_participants and _expired_levels:
+    # a level stage with a deadline owes every still-inside participant an
+    # auto-submission at its effective close, so those participants count as
+    # unfinished publication work until the scanner drains them.
+    pending_auto_submit = int(
+        session.execute(
+            text(
+                "SELECT count(*) FROM app.participant_progress pp "
+                "JOIN app.participant_pointers ptr ON ptr.user_id = pp.user_id "
+                "WHERE EXISTS ("
+                "  SELECT 1 FROM app.stages st "
+                "  JOIN app.events e ON e.id = st.event_id "
+                "  WHERE st.id = CAST(:s AS uuid) AND st.kind = 'level' "
+                "    AND st.results_published_at IS NULL AND st.ends_at IS NOT NULL "
+                "    AND e.status IN ('ready', 'live', 'closed')) "
+                "AND pp.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
+                "AND pp.level_no = (SELECT ordinal FROM app.stages WHERE id = CAST(:s AS uuid)) "
+                "AND pp.status IN ('locked', 'available', 'in_progress') "
+                "AND ptr.level_no = pp.level_no AND ptr.node IN ('explain', 'exec') "
+                "AND EXISTS (SELECT 1 FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                "            WHERE tm.user_id = pp.user_id AND t.event_id = pp.event_id)"
+            ),
+            {"s": stage_id},
+        ).scalar_one()
+    )
+    return {
+        "pending_scoring_jobs": pending_jobs,
+        "unresolved_submissions": unresolved_submissions,
+        "open_review_items": open_review_items,
+        "pending_auto_submit_participants": pending_auto_submit,
+    }
+
+
 def enqueue(session: Session, kind: str, payload: dict, *, max_attempts: int = 5) -> str:
     job_id = str(uuid7())
     session.execute(

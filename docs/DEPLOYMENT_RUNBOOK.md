@@ -103,12 +103,13 @@ Procedure:
 
 ## Upgrade ordering for the account-policy migrations
 
-For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql` or `0008_drop_team_status.sql`, do not run the old application against the new schema. `0006` breaks only the invite/reset routes it removes, but `0007` and `0008` drop `app.users.status` and `app.teams.status`, which a pre-migration build selects on authenticated routes (every authenticated request reads `users.status`), so a running old build fails across the whole API, not just on removed routes, until the new build is up:
+For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql`, `0008_drop_team_status.sql`, `0009_scoring_pipeline.sql`, `0010_gt_bug_level.sql` or `0011_stage_results_publication.sql`, do not run the old application against the new schema. `0006` breaks only the invite/reset routes it removes, but `0007` and `0008` drop `app.users.status` and `app.teams.status`, which a pre-migration build selects on authenticated routes (every authenticated request reads `users.status`), so a running old build fails across the whole API, not just on removed routes, until the new build is up:
 
 1. Stop the old API and worker processes.
 2. Apply database migrations with `scripts/migrate.sh`.
-3. Start the application build that no longer references invite/password-reset tables, `app.users.status` or `app.teams.status`.
+3. Start the application build that no longer references invite/password-reset tables, `app.users.status` or `app.teams.status`, and that understands the new scoring pipeline columns/tables and `stages.results_published_at`.
 4. Verify `/health`, sign in with one participant and one staff test account, and run the PostgreSQL-backed test suite before reopening the event.
+5. Migration `0011_stage_results_publication.sql` deliberately does not backfill legacy released rows. A stage with a null publication marker remains hidden until an organizer safely completes the explicit release workflow. Never set or backfill this marker manually.
 
 ## Event-specific account lifecycle
 
@@ -139,9 +140,10 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
    - Pause/resume/extend/time-adjustments all require reason codes and are audited (TIM-05).
    - Per-user `time_adjustments` shift only that user's effective deadline.
 8. T-end: `end` -> `evaluate` -> `release`.
-   - `evaluate` runs penalties, code_review defaults and feedback release.
-   - `release` publishes verdicts and the public leaderboard snapshot.
-   - Reviewers should clear the queue before release; `release_feedback` applies the default 0.8 review quality (RELEASE_DEFAULT, disputable) to accepted-but-unreviewed reports.
+   - `evaluate` moves an ended stage to evaluating; it does not apply penalties, review defaults or participant visibility.
+   - Workers complete per-submission evaluation, flag verification, reviewer decisions and organizer-recorded test-result work.
+   - `release` requires fresh step-up and is blocked while queued, running or dead scoring jobs, unresolved submissions, required open review work, or (for level stages) participants the deadline auto-submit scanner still owes a submission remain. The publication worker repeats the barrier while holding the stage row lock.
+   - Only after the barrier passes does the worker apply release defaults/penalties, set feedback flags and `results_published_at`, and enqueue the public leaderboard snapshot in the same transaction. Accepted-but-unreviewed award units receive the configured default review quality (default 0.8), recorded as RELEASE_DEFAULT and disputable.
 9. Post-release:
    - Handle disputes via `/v1/admin/disputes` (upheld adjustments append ledger entries).
    - Verify the audit chain (`GET /v1/admin/audit/verify` intact).
@@ -165,3 +167,14 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 - Full host loss (D1): restore per BACKUP_AND_RECOVERY.md on a fresh VM; the SPA on Cloudflare Pages can display a status notice; do not claim automatic failover (master guide: no fake failover claims).
 - Change freeze: no code or config changes during an active round except the documented control actions (OPS-03).
   - If a fix is unavoidable, it goes through rehearsal on D0 first and is announced.
+
+
+## Result publication recovery
+
+A legacy released stage with a null `results_published_at` remains hidden. Do not backfill or set the marker manually. Reconcile queued/running/dead scoring jobs, resolve required review work, then repeat the explicit step-up Release action. The publication worker repeats the same barrier; an incomplete stage remains unpublished. The marker, feedback flags and public snapshot enqueue are committed atomically. A failed publication task should be retried only after the blocking work is reconciled.
+
+Recovery actions, in order:
+
+- A dead-lettered scoring job blocks release by design. Confirm the handler state (the failure is visible in `/v1/admin/system/health` job counts and the live-ops dead-letter list), then requeue it with the step-up-protected `POST /v1/admin/jobs/{job_id}/requeue`. The job id comes from the live-ops dead-letter list (`job_queue.dead_letter_jobs`, the ten most recent dead jobs); if it is older than that window, query the `app.jobs` table (`SELECT id, kind, last_error FROM app.jobs WHERE status = 'dead'`). The endpoint resets the attempt budget, clears `last_error`, and writes an audit entry. Never edit `app.jobs` rows by hand.
+- Unpublished legacy released stages stay workable: reviewer claims and decisions and organizer test-result recording are refused only after the publication marker is set, so the backlog that blocks a legacy stage's re-release can be cleared through the normal console workflow.
+- If the publication transaction committed but the public leaderboard snapshot is missing (participants see "No results published yet"), repeat the Release action: the idempotent `already_published` response re-arms the public snapshot refresh when no post-publication snapshot exists.

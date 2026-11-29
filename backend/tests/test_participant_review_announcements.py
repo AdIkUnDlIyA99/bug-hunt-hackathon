@@ -456,6 +456,13 @@ def test_claimed_decision_persists_mapping_review_job_and_audit(
             text("SELECT count(*) FROM app.score_ledger_entries WHERE submission_id = CAST(:submission AS uuid)"),
             {"submission": fixture["submission_id"]},
         ).scalar_one()
+        second_review_count = s.execute(
+            text(
+                "SELECT count(*) FROM app.review_items WHERE submission_id = CAST(:submission AS uuid) "
+                "AND reason = 'needs_second_review' AND status = 'open'"
+            ),
+            {"submission": fixture["submission_id"]},
+        ).scalar_one()
     assert str(review["submission_id"]) == fixture["submission_id"]
     assert str(review["reviewer_id"]) == str(context["reviewer_id"])
     assert review["decision"] == decision
@@ -464,14 +471,19 @@ def test_claimed_decision_persists_mapping_review_job_and_audit(
     assert review["notes"] == notes
     assert item == "decided"
     assert submission == submission_status
-    assert len(jobs) == 1
-    assert jobs[0]["status"] == "queued"
-    assert jobs[0]["payload"] == {
-        "submission_id": fixture["submission_id"],
-        "review_id": str(review["id"]),
-        "decision": decision,
-    }
-    assert str(uuid.UUID(jobs[0]["payload"]["review_id"])) == str(review["id"])
+    expected_jobs = 0 if decision == "needs_second_review" else 1
+    assert len(jobs) == expected_jobs
+    if decision == "needs_second_review":
+        assert second_review_count == 1
+        assert ledger_count == 0
+    else:
+        assert jobs[0]["status"] == "queued"
+        assert jobs[0]["payload"] == {
+            "submission_id": fixture["submission_id"],
+            "review_id": str(review["id"]),
+            "decision": decision,
+        }
+        assert str(uuid.UUID(jobs[0]["payload"]["review_id"])) == str(review["id"])
     assert str(audit["actor_id"]) == str(context["reviewer_id"])
     assert audit["actor_role"] == "reviewer"
     assert audit["action"] == "review.decided"

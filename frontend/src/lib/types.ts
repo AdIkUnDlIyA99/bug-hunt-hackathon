@@ -290,6 +290,7 @@ export interface LiveStage {
   status: StageStatus
   starts_at: string | null
   ends_at: string | null
+  results_published_at: string | null
   config: Record<string, unknown>
 }
 

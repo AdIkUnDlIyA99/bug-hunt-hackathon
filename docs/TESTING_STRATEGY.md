@@ -162,3 +162,10 @@ Per-suite gates for every code change:
 - frontend build clean.
 - frontend SSR rendering regression test clean.
 - oxlint clean.
+
+
+## Publication-barrier and review regression coverage
+
+The result-publication changes add PostgreSQL-backed tests for the release API and worker barrier, queued and dead scoring work (the barrier SQL also counts running jobs), unresolved submissions, required open review items, step-up enforcement, participant results and leaderboard visibility, legacy per-submission feedback flags without the stage publication marker (submission surfaces plus the leaderboard, results and team-score endpoints), signed penalty arithmetic, late-mutation refusals after publication, dead-job recovery through the requeue endpoint, and independent second review. The E2E journey exercises organizer Evaluate, blocker-free explicit Release, post-publication participant reads, disputes, and the public leaderboard refresh.
+
+Use the CI result for the exact candidate commit for authoritative counts and outcomes. The current workflow uses six PostgreSQL-backed backend test shards followed by a combined coverage gate; do not infer success from test collection or from only one shard.

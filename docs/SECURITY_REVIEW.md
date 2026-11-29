@@ -1,6 +1,6 @@
 # Security review (self-review)
 
-Status: review snapshot 2026-11-28. This is a self-review by the build team, not an external audit; execution and deployment verification remain explicit release gates.
+Status: review snapshot 2026-11-29. This is a self-review by the build team, not an external audit; execution and deployment verification remain explicit release gates.
 
 ## Scope
 
@@ -8,7 +8,7 @@ Reviewed: auth flows (login, refresh rotation, step-up, admin registration, firs
 
 ## Method
 
-1. `pytest --collect-only`: the earlier snapshot collected tests without collection errors. The current branch has additional regression tests; neither the full pytest suite nor E2E has been executed locally in this environment because PostgreSQL and a working local clone are unavailable. Do not interpret collection as test success. The exact PR commit must pass the six-job CI workflow.
+1. `pytest --collect-only`: the earlier snapshot collected tests without collection error. The current branch has additional regression tests; neither the full pytest suite nor E2E has been executed locally in this environment because PostgreSQL and a working local clone are unavailable. Do not interpret collection as test success. The exact PR commit must pass the six-job CI workflow.
 2. E2E journey: `scripts/e2e_journey.py`, covering organizer lifecycle, participant and reviewer loops, release, flags, audit verify.
 3. Code reading of `backend/app/security.py`, `deps.py`, `routers/submissions.py`, `db.py`, `audit.py`, and frontend rendering paths.
 4. Hostile-payload test in the backend suite: oversized bodies, malformed ids, path traversal strings on file reads.
@@ -64,3 +64,12 @@ Review artifacts: the checks above are reproducible from the commands in the pre
 ## Conclusion
 
 Suitable for a controlled student event on a private deployment after the P0 items close (load rehearsal L-14, CI green L-15, backup rehearsal L-16, secrets rotation L-19, seed removal L-20, venue dry run L-18). Not yet suitable for public internet exposure without the PENDING items: external security review (F-07), MFA (F-05), and a shared rate limiter if more than one replica ever runs (F-06).
+
+
+## Merge reconciliation and publication controls
+
+The PR was reconciled against current main while preserving the main-branch admin-managed account lifecycle, latest multi-award-unit scoring, GT flag-row identity, staff password policy, and current main migration history. The publication marker is an additive migration 0011 (0011_stage_results_publication.sql); stale PR copies of prior account migrations are not applied.
+
+Publication is now fail-closed: organizer Evaluate is separate from explicit step-up Release; both API and worker check queued/running/dead scoring jobs, unresolved submissions, required open review items, and (for level stages) participants the deadline auto-submit scanner still owes a submission; worker and score-affecting API/worker paths serialize through the stage row lock, and both evaluate handlers re-check the publication marker under FOR SHARE. Participant-visible result endpoints, team score, leaderboard and per-submission feedback require the committed publication marker in addition to the legacy per-submission flag where relevant. A legacy feedback regression test covers a row with feedback_released=true and results_published_at=NULL. A needs_second_review decision creates a separate review item transactionally and requires an independent reviewer.
+
+The pre-merge exact-head CI run #116 passed 90 backend tests, 76.71% coverage and 46/46 E2E checks. It is not evidence for the synchronized merge commit; the new merge head must pass exact-head CI. REM-001 tenant/event authorization and REM-002 participant/privileged GT process isolation remain blockers. Post-publication dispute adjustments and manual corrections now queue a deduplicated public leaderboard snapshot refresh (`snapshot_refresh_queued`), so closing standings track the corrected ledger without hand-editing jobs.

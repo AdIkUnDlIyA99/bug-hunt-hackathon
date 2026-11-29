@@ -68,7 +68,11 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
         row = (
             s.execute(
                 text(
-                    "SELECT id, status, claimed_by, claimed_at FROM app.review_items WHERE id = CAST(:i AS uuid) FOR UPDATE"
+                    "SELECT ri.id, ri.status, ri.claimed_by, ri.claimed_at, ri.reason, "
+                    "st.status AS stage_status, st.results_published_at "
+                    "FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "
+                    "JOIN app.stages st ON st.id = sub.stage_id "
+                    "WHERE ri.id = CAST(:i AS uuid) FOR UPDATE OF ri, st"
                 ),
                 {"i": item_id},
             )
@@ -77,8 +81,27 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
         )
         if row is None:
             raise ApiError("NOT_FOUND")
+        # The publication marker, not the bare stage status, closes review
+        # work: a legacy released stage whose marker is still NULL must let
+        # reviewers resolve the backlog that blocks its re-release (migration
+        # 0011 deliberately does not backfill old rows).
+        if row["results_published_at"] is not None:
+            raise ApiError(
+                "VALIDATION_ERROR", details={"decision": "Results have already been published for this stage."}
+            )
         if row["status"] == "decided":
             raise ApiError("VALIDATION_ERROR", details={"claim": "Item already decided."})
+        if row["reason"] == "needs_second_review":
+            prior_review = s.execute(
+                text(
+                    "SELECT 1 FROM app.reviews WHERE submission_id = "
+                    "(SELECT submission_id FROM app.review_items WHERE id = CAST(:i AS uuid)) "
+                    "AND reviewer_id = CAST(:u AS uuid) LIMIT 1"
+                ),
+                {"i": item_id, "u": p.id},
+            ).first()
+            if prior_review is not None:
+                raise ApiError("AUTH_FORBIDDEN", message="A second review must be completed by a different reviewer.")
         if row["status"] == "claimed" and row["claimed_by"] is not None and str(row["claimed_by"]) != p.id:
             claimed_at = row["claimed_at"]
             from datetime import datetime, timedelta
@@ -87,13 +110,15 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
                 raise ApiError("VALIDATION_ERROR", details={"claim": "Claimed by another reviewer."})
         s.execute(
             text(
-                "UPDATE app.review_items SET status='claimed', claimed_by = CAST(:u AS uuid), claimed_at = now() WHERE id = CAST(:i AS uuid)"
+                "UPDATE app.review_items SET status='claimed', claimed_by = CAST(:u AS uuid), claimed_at = now() "
+                "WHERE id = CAST(:i AS uuid)"
             ),
             {"u": p.id, "i": item_id},
         )
         s.execute(
             text(
-                "UPDATE app.submissions SET status='in_review' WHERE id = (SELECT submission_id FROM app.review_items WHERE id = CAST(:i AS uuid))"
+                "UPDATE app.submissions SET status='in_review' WHERE id = "
+                "(SELECT submission_id FROM app.review_items WHERE id = CAST(:i AS uuid))"
             ),
             {"i": item_id},
         )
@@ -177,14 +202,17 @@ class DecisionIn(BaseModel):
 
 @router.post("/review/items/{item_id}/decision")
 def record_decision(item_id: str, body: DecisionIn, request: Request, p: Principal = Depends(require_staff())):
-    """Reviewer decision. The ledger application happens in the evaluator job with
-    the matched bug context; here we record the decision and enqueue the work."""
+    """Record a reviewer decision and queue ledger application atomically."""
     with app_session() as s:
         row = (
             s.execute(
                 text(
-                    "SELECT ri.id, ri.status, ri.submission_id, ri.claimed_by, s.team_id, s.kind, s.challenge_version_id "
-                    "FROM app.review_items ri JOIN app.submissions s ON s.id = ri.submission_id WHERE ri.id = CAST(:i AS uuid) FOR UPDATE"
+                    "SELECT ri.id, ri.status, ri.submission_id, ri.claimed_by, ri.reason, "
+                    "s.team_id, s.kind, s.challenge_version_id, "
+                    "st.status AS stage_status, st.results_published_at "
+                    "FROM app.review_items ri JOIN app.submissions s ON s.id = ri.submission_id "
+                    "JOIN app.stages st ON st.id = s.stage_id "
+                    "WHERE ri.id = CAST(:i AS uuid) FOR UPDATE OF ri, st"
                 ),
                 {"i": item_id},
             )
@@ -193,10 +221,34 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
         )
         if row is None:
             raise ApiError("NOT_FOUND")
+        # Publication marker gate, mirroring claim_item: unpublished legacy
+        # released stages stay workable so their release blockers can clear.
+        if row["results_published_at"] is not None:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"decision": "Results have already been published for this stage."},
+            )
         if row["status"] == "decided":
             raise ApiError("VALIDATION_ERROR", details={"decision": "Already decided."})
+        # Retain main's mandatory claim ownership check. Independent review
+        # adds a distinct-reviewer requirement without weakening claim ownership.
         if row["status"] != "claimed" or row["claimed_by"] is None or str(row["claimed_by"]) != p.id:
             raise ApiError("AUTH_FORBIDDEN", message="Claim this item before deciding.")
+        if row["reason"] == "needs_second_review":
+            prior_review = s.execute(
+                text(
+                    "SELECT 1 FROM app.reviews WHERE submission_id = CAST(:sid AS uuid) "
+                    "AND reviewer_id = CAST(:u AS uuid) LIMIT 1"
+                ),
+                {"sid": str(row["submission_id"]), "u": p.id},
+            ).first()
+            if prior_review is not None:
+                raise ApiError("AUTH_FORBIDDEN", message="A second review must be completed by a different reviewer.")
+            if body.decision == "needs_second_review":
+                raise ApiError(
+                    "VALIDATION_ERROR",
+                    details={"decision": "A second review cannot request another second review."},
+                )
 
         sub_status = {
             "accept_full": "decided",
@@ -206,7 +258,6 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             "unplanned_valid": "needs_review",
             "needs_second_review": "in_review",
         }[body.decision]
-
         review_id = str(uuid7())
         s.execute(
             text(
@@ -223,18 +274,30 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
                 "n": body.notes,
             },
         )
-        s.execute(text("UPDATE app.review_items SET status='decided' WHERE id = CAST(:i AS uuid)"), {"i": item_id})
+        s.execute(
+            text("UPDATE app.review_items SET status='decided' WHERE id = CAST(:i AS uuid)"),
+            {"i": item_id},
+        )
         s.execute(
             text("UPDATE app.submissions SET status=:st WHERE id = CAST(:sid AS uuid)"),
             {"st": sub_status, "sid": str(row["submission_id"])},
         )
-        # The decision is also stored in app.reviews; the worker treats the
-        # persisted row as authoritative and ignores this payload copy.
-        enqueue(
-            s,
-            "apply_review_outcome",
-            {"submission_id": str(row["submission_id"]), "review_id": review_id, "decision": body.decision},
-        )
+        if body.decision == "needs_second_review":
+            # Keep the submission in review and create the second task in the
+            # same transaction. The first reviewer cannot complete that task.
+            s.execute(
+                text(
+                    "INSERT INTO app.review_items (id, submission_id, status, priority, reason) "
+                    "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), 'open', 1, 'needs_second_review')"
+                ),
+                {"id": str(uuid7()), "sid": str(row["submission_id"])},
+            )
+        else:
+            enqueue(
+                s,
+                "apply_review_outcome",
+                {"submission_id": str(row["submission_id"]), "review_id": review_id, "decision": body.decision},
+            )
         audit_write(
             s,
             actor_id=p.id,
