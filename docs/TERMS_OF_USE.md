@@ -59,11 +59,12 @@ The conduct rules of the competition apply here in full. In summary:
 ## 4. Data processing and consent
 
 Platform data processing is described in the privacy notice
-(docs/PRIVACY_NOTICE.md and the /privacy page). By activating your account
-you accept the rules version current at activation, which includes the data
-processing described there; acceptance is recorded per rules version, and a
-new version requires a new acceptance before submissions continue. Consent
-is therefore versioned and auditable, not implied.
+(docs/PRIVACY_NOTICE.md and the /privacy page). When you accept the rules
+inside the lobby you accept the rules version current at that moment, which
+includes the data processing described there; acceptance is recorded per
+rules version, and a new version requires a new acceptance before
+submissions continue. Consent is therefore versioned and auditable, not
+implied.
 
 ## 5. Intellectual property
 

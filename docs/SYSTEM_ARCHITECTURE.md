@@ -164,7 +164,7 @@ Safety: no `dangerouslySetInnerHTML` anywhere in `frontend/src` (verified by gre
 | AI-assisted scoring | `config.py` `ai_assessment_enabled=False` (DEC-13); `docs/AI_TOOLING_RESEARCH_AND_DECISION.md` | Provider evaluation gate R5 must pass first |
 | Redis / shared cache / SSE | PostgreSQL holds everything (DAT-11); polling at 5-30 s is adequate for 50 users (d1guide 5.5) | Add SSE only if measurements justify it; polling stays as fallback |
 | MFA for admins | Step-up is password re-entry valid 5 min (`deps.py::step_up_verified`, AUTH-09) | Cloudflare Access + WebAuthn is the documented production path (ADR-008) |
-| Email delivery | Invite/reset tokens surface in the organizer console response and dev logs (`routers/auth.py`, `routers/admin.py`) | SMTP or transactional provider wiring before a public event |
+| Email delivery | No mail is sent: account creation returns `password_setup_required` to the console and password reset is admin-only (`routers/admin.py`) | SMTP or transactional provider wiring before a public event |
 | PgBouncer / multi-replica scaling | Single API process; pool 8 + overflow 4 per engine (DAT-09) | Add pgbouncer and per-process connection budgets if replicating |
 | Object storage | Challenge files are text rows in `app.challenge_files` (max 512 KiB per file) | Move blobs to a private bucket when repositories grow |
 
