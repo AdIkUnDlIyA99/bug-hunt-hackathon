@@ -70,7 +70,9 @@ def test_public_event_exposes_only_allowlisted_fields_and_is_cacheable(client):
         ends_at = starts_at + timedelta(minutes=180)
         public_summary = {"mode": "offline", "team_size": "4-5 participants", "duration_minutes": 180}
         with app_session() as s:
-            event = s.execute(text("SELECT id, config FROM app.events ORDER BY created_at DESC LIMIT 1")).mappings().one()
+            event = (
+                s.execute(text("SELECT id, config FROM app.events ORDER BY created_at DESC LIMIT 1")).mappings().one()
+            )
             config = event["config"]
             config["public_summary"] = public_summary
             config["capacity_note"] = "PRIVATE-CAPACITY-SENTINEL"

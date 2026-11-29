@@ -984,7 +984,9 @@ class TestF_C_16_Readiness:
         oc = _stepped_up(client)
         ev = _seed_ids()["event_id"]
         key = _q("SELECT key FROM app.readiness_items LIMIT 1", one=True)["key"]
-        r = oc.post(f"/v1/admin/events/{ev}/readiness/{key}", json={"state": "checked", "reason": "F-C-16 readiness coverage"})
+        r = oc.post(
+            f"/v1/admin/events/{ev}/readiness/{key}", json={"state": "checked", "reason": "F-C-16 readiness coverage"}
+        )
         assert r.status_code == 200, r.text
         row = _q("SELECT state, checked_at FROM app.readiness_items WHERE key = :k", {"k": key}, one=True)
         assert row["state"] == "checked" and row["checked_at"] is not None
@@ -992,7 +994,10 @@ class TestF_C_16_Readiness:
     def test_unknown_key_returns_404_without_audit_row(self, client):
         oc = _stepped_up(client)
         ev = _seed_ids()["event_id"]
-        r = oc.post(f"/v1/admin/events/{ev}/readiness/does-not-exist", json={"state": "checked", "reason": "F-C-16 readiness coverage"})
+        r = oc.post(
+            f"/v1/admin/events/{ev}/readiness/does-not-exist",
+            json={"state": "checked", "reason": "F-C-16 readiness coverage"},
+        )
         assert r.status_code == 404, r.text
         assert r.json()["error"]["code"] == "NOT_FOUND"
         assert not _q(
@@ -1003,7 +1008,10 @@ class TestF_C_16_Readiness:
         oc = _stepped_up(client)
         key = _q("SELECT key FROM app.readiness_items LIMIT 1", one=True)["key"]
         other_ev = str(uuid_lib.uuid4())
-        r = oc.post(f"/v1/admin/events/{other_ev}/readiness/{key}", json={"state": "checked", "reason": "F-C-16 readiness coverage"})
+        r = oc.post(
+            f"/v1/admin/events/{other_ev}/readiness/{key}",
+            json={"state": "checked", "reason": "F-C-16 readiness coverage"},
+        )
         assert r.status_code == 404, r.text
 
     def test_invalid_state_is_rejected(self, client):
@@ -1017,7 +1025,9 @@ class TestF_C_16_Readiness:
         ev = _seed_ids()["event_id"]
         key = _q("SELECT key FROM app.readiness_items LIMIT 1", one=True)["key"]
         pc = participant_client(client, "p3.team1@example.com")
-        r = pc.post(f"/v1/admin/events/{ev}/readiness/{key}", json={"state": "checked", "reason": "F-C-16 readiness coverage"})
+        r = pc.post(
+            f"/v1/admin/events/{ev}/readiness/{key}", json={"state": "checked", "reason": "F-C-16 readiness coverage"}
+        )
         assert r.status_code == 403
 
     def test_concurrent_updates_are_safe(self, client):
@@ -1030,7 +1040,12 @@ class TestF_C_16_Readiness:
         def worker():
             c = TestClient(client.app)
             c.headers.update({"Authorization": token})
-            results.append(c.post(f"/v1/admin/events/{ev}/readiness/{key}", json={"state": "checked", "reason": "F-C-16 readiness coverage"}).status_code)
+            results.append(
+                c.post(
+                    f"/v1/admin/events/{ev}/readiness/{key}",
+                    json={"state": "checked", "reason": "F-C-16 readiness coverage"},
+                ).status_code
+            )
 
         threads = [threading.Thread(target=worker) for _ in range(4)]
         for t in threads:
@@ -1223,7 +1238,12 @@ class TestF_C_18_InputValidation:
         # file with a valid line range, so the fixture uploads a.js first.
         up = oc.post(
             f"/v1/admin/challenges/{cid}/files",
-            files={"file": ("a.js", b"console.log('ok')\nconsole.log('line 2')\nconsole.log('line 3')\nconsole.log('line 4')\n")},
+            files={
+                "file": (
+                    "a.js",
+                    b"console.log('ok')\nconsole.log('line 2')\nconsole.log('line 3')\nconsole.log('line 4')\n",
+                )
+            },
         )
         assert up.status_code == 200, up.text
         base = {

@@ -273,7 +273,9 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
 
     from app.db import app_session
 
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"}
+    )
     assert response.status_code == 422, response.text
     with app_session() as session:
         session.execute(
@@ -284,13 +286,21 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
             {"id": str(uuid.uuid4()), "event": event_id},
         )
 
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "configured", "reason": "ADM-COVERAGE configured"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "configured", "reason": "ADM-COVERAGE configured"}
+    )
     assert response.status_code == 200, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "closed", "reason": "ADM-COVERAGE closed"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "closed", "reason": "ADM-COVERAGE closed"}
+    )
     assert response.status_code == 422, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "ADM-COVERAGE ready"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "ADM-COVERAGE ready"}
+    )
     assert response.status_code == 200, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"}
+    )
     assert response.status_code == 422, response.text
     assert response.json()["error"]["details"]["readiness"] == "1 readiness items are unchecked."
 
@@ -307,9 +317,13 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
     assert blocked["starts_at"] is None and blocked["ends_at"] is None
     assert _audit_count("event.status_changed", event_id) == 2
 
-    response = organizer.post(f"/v1/admin/events/{event_id}/readiness/venue_network", json={"state": "na", "reason": "venue network waived"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/readiness/venue_network", json={"state": "na", "reason": "venue network waived"}
+    )
     assert response.status_code == 200, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"}
+    )
     assert response.status_code == 200, response.text
     assert response.json() == {"ok": True, "status": "live"}
 
@@ -327,7 +341,9 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
     assert live["ends_at"] - live["starts_at"] == timedelta(minutes=45)
 
     for target in ("closed", "finalized", "archived"):
-        response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": target, "reason": "ADM-COVERAGE transition"})
+        response = organizer.post(
+            f"/v1/admin/events/{event_id}/status", json={"status": target, "reason": "ADM-COVERAGE transition"}
+        )
         assert response.status_code == 200, response.text
         assert response.json()["status"] == target
     with app_session() as session:
@@ -862,12 +878,16 @@ def test_readiness_known_key_updates_state_timestamp_and_audit(client):
             .one()
         )
     key = item["key"]
-    response = organizer.post(f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": "done", "reason": "readiness state change"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": "done", "reason": "readiness state change"}
+    )
     assert response.status_code == 422, response.text
     assert _audit_count("readiness.updated", event_id) == 0
 
     for state in ("checked", "unchecked", "na"):
-        response = organizer.post(f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": state, "reason": "readiness state change"})
+        response = organizer.post(
+            f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": state, "reason": "readiness state change"}
+        )
         assert response.status_code == 200, response.text
         current = organizer.get(f"/v1/admin/events/{event_id}/readiness")
         assert current.status_code == 200, current.text
