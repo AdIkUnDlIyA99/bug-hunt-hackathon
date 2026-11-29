@@ -9,11 +9,6 @@ def normalize_virtual_path(path: str) -> str | None:
     if not path or "\x00" in path:
         return None
     normalized = posixpath.normpath(path.replace("\\", "/"))
-    if (
-        normalized in ("", ".", "..")
-        or normalized.startswith("../")
-        or normalized.startswith("/")
-        or re.match(r"^[A-Za-z]:", normalized)
-    ):
+    if normalized in ("", ".", "..") or normalized.startswith(("../", "/")) or re.match(r"^[A-Za-z]:", normalized):
         return None
     return normalized

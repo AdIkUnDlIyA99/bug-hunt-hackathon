@@ -7,8 +7,6 @@ size limits; no ground-truth data in any response (DAT-03).
 
 from __future__ import annotations
 
-import os
-
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import text
 
