@@ -803,7 +803,7 @@ def release_results(
         if action == "evaluate" and st["status"] != "ended":
             raise ApiError("VALIDATION_ERROR", details={"transition": "Stage must be ended first."})
         if action == "release":
-            if st["status"] not in ("ended", "evaluating"):
+            if st["status"] not in ("ended", "evaluating", "released", "final"):
                 raise ApiError("VALIDATION_ERROR", details={"transition": f"Cannot release from {st['status']}."})
             # REM-006: release readiness gate. Block while any review item is
             # open, a dispute is open, or the audit chain is broken.

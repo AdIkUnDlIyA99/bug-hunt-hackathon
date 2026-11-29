@@ -529,7 +529,10 @@ def test_release_from_ended_enqueues_feedback_and_public_leaderboard_jobs(client
     assert _audit_count("stage.release", stage_id) == 1
 
     # Repeated release while publication is queued is idempotent.
-    response = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    response = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release",
+        json={"action": "release", "reason": "Idempotent release re-check"},
+    )
     assert response.status_code == 200, response.text
     assert response.json()["release_pending"] is True
     with app_session() as session:

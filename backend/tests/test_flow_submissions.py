@@ -164,11 +164,6 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
                 points=points,
                 reason_code="TEST_POINTS",
             )
-        # Simulate the organizer's explicit publication after all ledger writes.
-        s.execute(
-            text("UPDATE app.stages SET status='released', results_published_at=now() WHERE id = CAST(:stage AS uuid)"),
-            {"stage": str(ids[3])},
-        )
 
     # REM-009: release the stage feedback, then the ledger becomes visible.
     from flow_helpers import organizer_client

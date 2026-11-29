@@ -94,7 +94,10 @@ def test_needs_second_review_creates_independent_review_task(client):
         ).scalar_one()
 
     assert len(rows) == 2
-    assert rows[0]["status"] == "decided"
+    # REM-012: the first item is reopened for the second reviewer (status='open',
+    # claim cleared); only the new second-review item below carries 'decided'
+    # once an independent reviewer closes it.
+    assert rows[0]["status"] == "open"
     assert rows[1]["status"] == "open"
     assert rows[1]["reason"] == "needs_second_review"
     assert submission_status == "in_review"

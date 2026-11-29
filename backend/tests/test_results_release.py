@@ -56,6 +56,46 @@ def test_evaluation_does_not_publish_results_or_live_leaderboard(client):
             .mappings()
             .one()
         )
+        # Seed a submission for the published stage so REM-009's per-stage
+        # feedback_released flag can fire after release_feedback(publish=True).
+        fixture_ctx = (
+            s.execute(
+                text(
+                    "SELECT u.id AS author_id, cv.id AS challenge_version_id "
+                    "FROM app.users u "
+                    "JOIN app.team_members tm ON tm.user_id = u.id "
+                    "JOIN app.teams t ON t.id = tm.team_id "
+                    "JOIN app.events e ON e.id = t.event_id "
+                    "JOIN app.challenge_versions cv ON cv.event_id = e.id "
+                    "WHERE u.email = 'p1.team1@example.com' AND e.id = CAST(:e AS uuid) LIMIT 1"
+                ),
+                {"e": str(event_id)},
+            )
+            .mappings()
+            .one()
+        )
+        s.execute(
+            text(
+                "INSERT INTO app.submissions "
+                "(id, tenant_id, event_id, stage_id, challenge_version_id, team_id, author_id, "
+                "kind, idempotency_key, payload, payload_hash, status, receipt_code, title, received_at) "
+                "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), "
+                "CAST(:stage AS uuid), CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), "
+                "'bug_report', :key, '{}'::jsonb, :hash, 'needs_review', :receipt, 'Evaluate fixture', now())"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "tenant": str(team["tenant_id"]),
+                "event": str(event_id),
+                "stage": stage_id,
+                "challenge": str(fixture_ctx["challenge_version_id"]),
+                "team": str(team["team_id"]),
+                "author": str(fixture_ctx["author_id"]),
+                "key": f"evaluate-fixture-{uuid.uuid4().hex[:12]}",
+                "hash": "a" * 64,
+                "receipt": uuid.uuid4().hex[:16].upper(),
+            },
+        )
         hidden_stage_id = str(uuid.uuid4())
         s.execute(
             text(
@@ -92,8 +132,10 @@ def test_evaluation_does_not_publish_results_or_live_leaderboard(client):
     assert hidden_board.json()["visible"] is False
 
     hidden_results = pc.get(f"/v1/results/{stage_id}")
-    assert hidden_results.status_code == 200
-    assert hidden_results.json()["released"] is False
+    # REM-009: pre-publication reads of /v1/results are a hard 409, not a
+    # soft 200 with released=false.
+    assert hidden_results.status_code == 409
+    assert hidden_results.json()["error"]["code"] == "RELEASE_BLOCKED"
 
     # The separate dashboard endpoint must not expose raw score components.
     hidden_team_score = pc.get("/v1/team/score")
@@ -155,6 +197,49 @@ def test_participant_total_counts_penalty_once(client):
             ),
             {"e": str(stage["event_id"])},
         ).scalar_one()
+        # REM-009: /v1/results hard-gates on _stage_feedback_released; seed a
+        # published submission so the gate passes and the ledger totals can
+        # be served. The fixture carries no ledger rows of its own.
+        fixture_ctx = (
+            s.execute(
+                text(
+                    "SELECT u.id AS author_id, cv.id AS challenge_version_id "
+                    "FROM app.users u "
+                    "JOIN app.team_members tm ON tm.user_id = u.id "
+                    "JOIN app.teams t ON t.id = tm.team_id "
+                    "JOIN app.events e ON e.id = t.event_id "
+                    "JOIN app.challenge_versions cv ON cv.event_id = e.id "
+                    "WHERE u.email = 'p1.team1@example.com' AND e.id = CAST(:e AS uuid) LIMIT 1"
+                ),
+                {"e": str(stage["event_id"])},
+            )
+            .mappings()
+            .one()
+        )
+        s.execute(
+            text(
+                "INSERT INTO app.submissions "
+                "(id, tenant_id, event_id, stage_id, challenge_version_id, team_id, author_id, "
+                "kind, idempotency_key, payload, payload_hash, status, receipt_code, title, "
+                "received_at, feedback_released) "
+                "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), "
+                "CAST(:stage AS uuid), CAST(:challenge AS uuid), CAST(:team AS uuid), "
+                "CAST(:author AS uuid), 'bug_report', :key, '{}'::jsonb, :hash, 'decided', "
+                ":receipt, 'Penalty fixture', now(), true)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "tenant": str(stage["tenant_id"]),
+                "event": str(stage["event_id"]),
+                "stage": stage_id,
+                "challenge": str(fixture_ctx["challenge_version_id"]),
+                "team": str(team_id),
+                "author": str(fixture_ctx["author_id"]),
+                "key": f"penalty-fixture-{uuid.uuid4().hex[:12]}",
+                "hash": "a" * 64,
+                "receipt": uuid.uuid4().hex[:16].upper(),
+            },
+        )
         for component, kind, points in (
             ("functional_test", "award", 100),
             ("penalty", "penalty", -20),
@@ -240,7 +325,10 @@ def test_release_waits_for_pending_scoring_work_and_retries_cleanly(client):
     organizer = TestClient(client.app)
     organizer.headers.update({"Authorization": f"Bearer {token}"})
 
-    no_step_up = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    no_step_up = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release",
+        json={"action": "release", "reason": "Release attempt without step-up"},
+    )
     assert no_step_up.status_code == 403
     assert no_step_up.json()["error"]["code"] == "ADMIN_STEP_UP_REQUIRED"
     step_up = organizer.post("/v1/auth/step-up", json={"password": STAFF_PW})
@@ -262,7 +350,10 @@ def test_release_waits_for_pending_scoring_work_and_retries_cleanly(client):
     else:
         raise AssertionError("release worker published while a prerequisite job was queued")
 
-    blocked = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    blocked = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release",
+        json={"action": "release", "reason": "Release while scoring work pending"},
+    )
     assert blocked.status_code == 422, blocked.text
     blocker_details = blocked.json()["error"]["details"]["release_blocked"]
     assert blocker_details["pending_scoring_jobs"] == 1
@@ -273,7 +364,10 @@ def test_release_waits_for_pending_scoring_work_and_retries_cleanly(client):
             {"id": pending_job_id},
         )
 
-    accepted = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    accepted = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release",
+        json={"action": "release", "reason": "Release after scoring work drained"},
+    )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["release_pending"] is True
 
