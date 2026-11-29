@@ -38,7 +38,11 @@ CREATE TABLE IF NOT EXISTS notes (
 CREATE TRIGGER IF NOT EXISTS notes_touch_updated_at
 AFTER UPDATE ON notes
 BEGIN
-  UPDATE notes SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  UPDATE notes SET updated_at = max(
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+    ifnull(strftime('%Y-%m-%dT%H:%M:%fZ', OLD.updated_at, '+0.001 seconds'), ''),
+    strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at, '+0.001 seconds')
+  )
   WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;
 END;
 
@@ -89,7 +93,7 @@ CREATE TABLE IF NOT EXISTS outbox (
 
 CREATE TABLE IF NOT EXISTS digests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipient_id INTEGER NOT NULL REFERENCES users(id),
+  recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   note_title TEXT NOT NULL,
   comment_count INTEGER NOT NULL,
   period_start TEXT NOT NULL,
