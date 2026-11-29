@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,13 +20,19 @@ from config import env
 from db.client import open_db
 from db.seeds.campus import seed_if_empty
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from workers.digest import start_worker, stop_worker
 
 VERSION = "2.0.0"
 PUBLIC_DIR = Path(__file__).with_name("public")
+
+# Express/serve-static labels .js assets as application/javascript. Python's
+# mimetypes defaults to text/javascript, so register the Option A label once
+# before StaticFiles resolves media types. Only .js is affected.
+mimetypes.add_type("application/javascript", ".js")
+
 ASSET_TOKEN = "__ASSET_VERSION__"
 HTML_FILES = {
     "/": "index.html",
@@ -202,7 +209,7 @@ def create_app() -> FastAPI:
         if not allowed:
             raise http_error(404, "not_found", "No such route.")
         value = ",".join(allowed)
-        return PlainTextResponse(value, status_code=200, headers={"Allow": value})
+        return HTMLResponse(value, status_code=200, headers={"Allow": value})
 
     # Unmatched GET and HEAD paths fall through to this root mount;
     # StaticFiles raises a 404 that the registered handler renders as the

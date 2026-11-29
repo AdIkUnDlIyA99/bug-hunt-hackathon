@@ -67,6 +67,7 @@ E2E and PostgreSQL-backed pytest pass/fail results. Collection is not execution.
 Demo accounts (dev only, password `Dev-only!Passw0rd!`): `organizer@`,
 `reviewer1@`, `p1.team1@` ... `example.com`. The Marina challenge app runs
 with `cd challenge-app && npm install && npm start` (port 4173).
+Compare the Node and FastAPI Marina variants with `python3 scripts/check_challenge_parity.py`, which replays one fixed scenario against both apps on separate loopback ports with temporary databases.
 
 ## The 60-second security model
 
