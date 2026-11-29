@@ -827,12 +827,13 @@ def test_live_ops_reports_persisted_counts_stage_order_and_real_health(client):
             {"id": str(uuid7()), "submission": submission_id},
         )
         enqueue(session, "coverage_probe", {"event_id": str(context["event_id"])})
+        dead_job_id = str(uuid7())
         session.execute(
             text(
                 "INSERT INTO app.jobs (id, kind, payload, status, max_attempts, last_error) "
                 "VALUES (CAST(:id AS uuid), 'coverage_dead', '{}', 'dead', 1, 'deterministic probe')"
             ),
-            {"id": str(uuid7())},
+            {"id": dead_job_id},
         )
         expected_teams = int(
             session.execute(
@@ -860,6 +861,14 @@ def test_live_ops_reports_persisted_counts_stage_order_and_real_health(client):
     assert live["submission_counts"] == {"received": 1}
     assert live["job_queue"]["dead_letters"] == 1
     assert live["job_queue"]["oldest_queued_age_s"] >= 0
+    # The dead-letter list must expose the job id an operator needs for the
+    # requeue endpoint, with the kind and last error for triage.
+    assert len(live["job_queue"]["dead_letter_jobs"]) == 1
+    dead_entry = live["job_queue"]["dead_letter_jobs"][0]
+    assert dead_entry["id"] == dead_job_id
+    assert dead_entry["kind"] == "coverage_dead"
+    assert dead_entry["last_error"] == "deterministic probe"
+    assert dead_entry["updated_at"]
     assert live["review_backlog"] == 1
     assert live["health"]["database_app"] == "up"
     assert live["health"]["database_gt"] == "up"

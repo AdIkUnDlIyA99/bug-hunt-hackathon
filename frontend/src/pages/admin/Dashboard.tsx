@@ -10,6 +10,7 @@ import type {
   ExportFile,
   FeatureFlag,
   LiveOps,
+  LiveStage,
   ReadinessItem,
   SystemHealth,
 } from '../../lib/types'
@@ -209,6 +210,14 @@ function EventsSection({
 }
 
 /* ---------------- live ops + stages ---------------- */
+
+/* Release is offered for ended/evaluating stages, and for released/final
+   stages whose publication marker is still missing (the legacy retry path
+   the backend accepts; the API remains the enforcement point). */
+function releasable(st: LiveStage): boolean {
+  if (st.status === 'ended' || st.status === 'evaluating') return true
+  return (st.status === 'released' || st.status === 'final') && st.results_published_at == null
+}
 
 function LiveOpsSection({ eventId }: { eventId: string }) {
   const queryClient = useQueryClient()
@@ -434,10 +443,14 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
                   <Button size="sm" disabled={busy || !elevated || st.status !== 'ended'} onClick={() => void release(st.id, 'evaluate')} title={!elevated ? 'Requires recent password confirmation' : st.status !== 'ended' ? 'Requires stage status ended' : undefined}>
                     Evaluate
                   </Button>
-                  <Button size="sm" variant="primary" disabled={busy || !elevated || !(st.status === 'ended' || st.status === 'evaluating')} onClick={() => void release(st.id, 'release')} title={!elevated ? 'Requires recent password confirmation' : 'Requires stage ended or evaluating'}>
+                  <Button size="sm" variant="primary" disabled={busy || !elevated || !releasable(st)} onClick={() => void release(st.id, 'release')} title={!elevated ? 'Requires recent password confirmation' : 'Requires stage ended or evaluating, or an unpublished released stage'}>
                     Release results
                   </Button>
-                  <span className="muted small">ended {'>'} evaluating {'>'} released {'>'} final</span>
+                  {st.results_published_at ? (
+                    <span className="muted small">Results published {fmtDateTime(st.results_published_at)}</span>
+                  ) : (
+                    <span className="muted small">ended {'>'} evaluating {'>'} released {'>'} final</span>
+                  )}
                 </div>
               </div>
             )

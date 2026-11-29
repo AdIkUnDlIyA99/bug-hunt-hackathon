@@ -111,6 +111,15 @@ def evaluate_level_submission(payload: dict) -> None:
         if sub["kind"] not in ("level_artifact", "level_report"):
             # Unsupported kind: do not touch evaluation_state.
             return
+        stage_gate = session.execute(
+            text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+            {"s": str(sub["stage_id"])},
+        ).first()
+        if stage_gate is None or stage_gate[0] is not None:
+            # Publication-marker gate (ADR-021): every score-affecting handler
+            # serializes on the stage row. A legacy released stage with a NULL
+            # marker stays workable so its release blockers can clear.
+            return
         session.execute(
             text("UPDATE app.submissions SET evaluation_state = 'EVALUATING' WHERE id = CAST(:sid AS uuid)"),
             {"sid": submission_id},

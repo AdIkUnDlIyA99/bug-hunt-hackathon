@@ -166,11 +166,25 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
             )
 
     # REM-009: release the stage feedback, then the ledger becomes visible.
+    from app import auto_submit
     from flow_helpers import organizer_client
 
     oc = organizer_client(client)
     ended = oc.post(f"/v1/admin/stages/{ids[3]}/control", json={"action": "end", "reason": "test setup: end level 1"})
     assert ended.status_code == 200, ended.text
+    # The release barrier (REM-021) blocks publication while any in-flight
+    # participant the deadline scanner owes an auto-submission remains. Only
+    # TEAM1[0] submitted; the other participants need the scanner to record
+    # their miss before publication can proceed. The harness ended the stage
+    # just now, so back-date ended_at past the grace window so the scanner
+    # picks it up immediately (mirrors what the worker sees once grace elapses).
+    with app_session() as s:
+        s.execute(
+            text("UPDATE app.stages SET ended_at = now() - interval '5 minutes' WHERE id = CAST(:s AS uuid)"),
+            {"s": str(ids[3])},
+        )
+    auto_submit.scan_and_submit()
+    worker_drain()
     released = oc.post(
         f"/v1/admin/stages/{ids[3]}/release", json={"action": "release", "reason": "test setup: release L1"}
     )
@@ -363,6 +377,15 @@ def test_l1_release_feedback_applies_default_code_review_and_penalty(client):
     with app_session() as s:
         s.execute(
             text("UPDATE app.stages SET status = 'released' WHERE id = CAST(:id AS uuid)"),
+            {"id": stage_id},
+        )
+        # The release barrier counts participants the auto-submit scanner
+        # still owes a submission for a level stage with a deadline. This
+        # test exercises publication scoring, so clear the deadline: a
+        # no-deadline level stage owes no auto-submit work. The auto-submit
+        # barrier arm is covered in test_release_barrier_and_late_mutations.
+        s.execute(
+            text("UPDATE app.stages SET ends_at = NULL WHERE id = CAST(:id AS uuid)"),
             {"id": stage_id},
         )
 

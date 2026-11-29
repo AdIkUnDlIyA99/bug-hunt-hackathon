@@ -1,6 +1,6 @@
 # Security review (self-review)
 
-Status: review snapshot 2026-11-28. This is a self-review by the build team, not an external audit; execution and deployment verification remain explicit release gates.
+Status: review snapshot 2026-11-29. This is a self-review by the build team, not an external audit; execution and deployment verification remain explicit release gates.
 
 ## Scope
 

@@ -828,6 +828,26 @@ def release_results(
         elif action == "release":
             if st["results_published_at"] is not None:
                 result["already_published"] = True
+                # Event-day recovery: if the publication transaction committed
+                # but its public snapshot job died, participants would see
+                # "No results published yet" forever. Re-arm the refresh.
+                fresh_snapshot = s.execute(
+                    text(
+                        "SELECT 1 FROM app.leaderboard_snapshots WHERE stage_id = CAST(:s AS uuid) "
+                        "AND visibility = 'public' AND created_at >= CAST(:p AS timestamptz) LIMIT 1"
+                    ),
+                    {"s": stage_id, "p": st["results_published_at"]},
+                ).first()
+                refresh_pending = s.execute(
+                    text(
+                        "SELECT 1 FROM app.jobs WHERE kind = 'refresh_leaderboard' "
+                        "AND payload ->> 'stage_id' = :s AND status IN ('queued', 'running') LIMIT 1"
+                    ),
+                    {"s": stage_id},
+                ).first()
+                if fresh_snapshot is None and refresh_pending is None:
+                    enqueue(s, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
+                    result["snapshot_refresh_queued"] = True
             else:
                 if st["status"] not in ("ended", "evaluating", "released", "final"):
                     raise ApiError(
@@ -873,6 +893,49 @@ def release_results(
             details={"reason": reason, **{k: v for k, v in result.items() if k != "ok"}},
         )
     return result
+
+
+@router.post("/admin/jobs/{job_id}/requeue")
+def requeue_dead_job(job_id: str, request: Request, p: Principal = Depends(step_up_verified)):
+    """Requeue one dead-lettered job (runbook: result-publication recovery).
+
+    The release barrier counts dead jobs as unfinished work by design. This
+    is the supported recovery action so an operator never edits app.jobs by
+    hand during an event. Handlers stay idempotent under redelivery.
+    """
+    if not _is_uuid(job_id):
+        raise ApiError("VALIDATION_ERROR", details={"job_id": "Provide a job id."})
+    with app_session() as s:
+        row = (
+            s.execute(
+                text("SELECT id, kind, status, attempts FROM app.jobs WHERE id = CAST(:j AS uuid) FOR UPDATE"),
+                {"j": job_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise ApiError("NOT_FOUND", details={"job_id": "No such job."})
+        if row["status"] != "dead":
+            raise ApiError("VALIDATION_ERROR", details={"job_id": f"Job is {row['status']}, not dead."})
+        s.execute(
+            text(
+                "UPDATE app.jobs SET status='queued', attempts=0, run_after=now(), lease_until=NULL, "
+                "last_error=NULL, updated_at=now() WHERE id = CAST(:j AS uuid)"
+            ),
+            {"j": job_id},
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="job.requeued",
+            entity_type="job",
+            entity_id=job_id,
+            request_id=request.state.request_id,
+            details={"kind": row["kind"], "previous_attempts": int(row["attempts"])},
+        )
+    return {"ok": True, "kind": row["kind"]}
 
 
 # --- teams and admin-managed participants -------------------------------------
@@ -1998,12 +2061,14 @@ def record_test_results(
         )
         if stage_state is None:
             raise ApiError("NOT_FOUND")
-        if stage_state["status"] in ("released", "final") or stage_state["results_published_at"] is not None:
+        # Publication marker gate: an unpublished legacy released stage can
+        # still receive test results so its release blockers can clear.
+        if stage_state["results_published_at"] is not None:
             raise ApiError(
                 "VALIDATION_ERROR",
                 details={"tests": "Functional-test results cannot be added after publication."},
             )
-        if stage_state["status"] not in ("active", "paused", "ended", "evaluating"):
+        if stage_state["status"] not in ("active", "paused", "ended", "evaluating", "released", "final"):
             raise ApiError(
                 "VALIDATION_ERROR",
                 details={"tests": "Functional-test results can be recorded only during or after an active stage."},
@@ -2228,10 +2293,21 @@ def live_ops(event_id: str, p: Principal = Depends(require_organizer)):
             ),
         ).scalar_one()
         dead = s.execute(text("SELECT count(*) FROM app.jobs WHERE status='dead'")).scalar_one()
+        dead_jobs = (
+            s.execute(
+                text(
+                    "SELECT id, kind, last_error, updated_at FROM app.jobs WHERE status='dead' "
+                    "ORDER BY updated_at DESC LIMIT 10"
+                )
+            )
+            .mappings()
+            .all()
+        )
         stages = (
             s.execute(
                 text(
-                    "SELECT id, name, kind, ordinal, status, starts_at, ends_at, config FROM app.stages WHERE event_id = CAST(:e AS uuid) "
+                    "SELECT id, name, kind, ordinal, status, starts_at, ends_at, config, results_published_at "
+                    "FROM app.stages WHERE event_id = CAST(:e AS uuid) "
                     "ORDER BY (kind = 'level') ASC, ordinal ASC"
                 ),
                 {"e": event_id},
@@ -2247,7 +2323,13 @@ def live_ops(event_id: str, p: Principal = Depends(require_organizer)):
             participants
         ),  # participants with accounts; live presence needs polling stats
         "submission_counts": {r[0]: int(r[1]) for r in counts},
-        "job_queue": {"oldest_queued_age_s": int(queue_age), "dead_letters": int(dead)},
+        "job_queue": {
+            "oldest_queued_age_s": int(queue_age),
+            "dead_letters": int(dead),
+            # The requeue endpoint needs a job id; surface the most recent
+            # dead jobs so an operator never needs a DB shell during an event.
+            "dead_letter_jobs": [dict(r) for r in dead_jobs],
+        },
         "review_backlog": int(rev_backlog),
         "stages": [dict(r) for r in stages],
         "health": probes,
@@ -2620,6 +2702,34 @@ class DisputeResolveIn(BaseModel):
         return value
 
 
+def _refresh_public_snapshot_if_published(s, stage_id: str) -> bool:
+    """Queue a public leaderboard refresh after a post-publication ledger change.
+
+    Dispute adjustments and manual corrections legitimately append ledger rows
+    after the publication marker; without a fresh public snapshot the closing
+    standings would silently diverge from the corrected ledger. Deduplicated
+    against an already queued or running public refresh.
+    """
+    published = s.execute(
+        text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"),
+        {"s": stage_id},
+    ).first()
+    if published is None or published[0] is None:
+        return False
+    pending = s.execute(
+        text(
+            "SELECT 1 FROM app.jobs WHERE kind = 'refresh_leaderboard' "
+            "AND payload ->> 'stage_id' = :s AND payload ->> 'visibility' = 'public' "
+            "AND status IN ('queued', 'running') LIMIT 1"
+        ),
+        {"s": stage_id},
+    ).first()
+    if pending is not None:
+        return False
+    enqueue(s, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
+    return True
+
+
 @router.post("/admin/disputes/{dispute_id}/resolve")
 def resolve_dispute(
     dispute_id: str,
@@ -2668,6 +2778,7 @@ def resolve_dispute(
             ),
             {"o": body.outcome, "r": body.resolution, "u": p.id, "id": dispute_id},
         )
+        refresh_queued = False
         if body.outcome == "upheld" and body.adjust_points:
             # rescoring via ledger adjustment (DAT-05): reversal + new entry.
             # F-C-06: same finite-number guard as manual_adjustment; JSON NaN
@@ -2691,6 +2802,7 @@ def resolve_dispute(
                 actor_id=p.id,
                 note=f"Dispute {dispute_id[:8]} upheld: {body.resolution[:200]}",
             )
+            refresh_queued = _refresh_public_snapshot_if_published(s, stage_id)
         audit_write(
             s,
             actor_id=p.id,
@@ -2704,9 +2816,10 @@ def resolve_dispute(
                 "outcome": body.outcome,
                 "resolution": body.resolution,
                 "adjust_points": body.adjust_points,
+                **({"snapshot_refresh_queued": True} if refresh_queued else {}),
             },
         )
-    return {"ok": True}
+    return {"ok": True, **({"snapshot_refresh_queued": True} if refresh_queued else {})}
 
 
 class ManualAdjustmentIn(BaseModel):
@@ -2755,6 +2868,7 @@ def manual_adjustment(body: ManualAdjustmentIn, request: Request, p: Principal =
             actor_id=p.id,
             note=body.reason,
         )
+        refresh_queued = _refresh_public_snapshot_if_published(s, body.stage_id)
         audit_write(
             s,
             actor_id=p.id,
@@ -2763,10 +2877,14 @@ def manual_adjustment(body: ManualAdjustmentIn, request: Request, p: Principal =
             entity_type="team",
             entity_id=body.team_id,
             request_id=request.state.request_id,
-            details={"points": float(points), "reason": body.reason},
+            details={
+                "points": float(points),
+                "reason": body.reason,
+                **({"snapshot_refresh_queued": True} if refresh_queued else {}),
+            },
             event_scope=f"event:{event_id}",
         )
-    return {"ok": True}
+    return {"ok": True, **({"snapshot_refresh_queued": True} if refresh_queued else {})}
 
 
 @router.get("/admin/system/health")

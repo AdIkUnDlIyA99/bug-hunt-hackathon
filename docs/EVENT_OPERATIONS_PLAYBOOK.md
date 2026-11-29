@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-11-22
+Status: describes the implementation as of 2026-11-29
 
 # Event Operations Playbook (Fall Back, 6 December 2026)
 
@@ -269,7 +269,11 @@ Receipts issued before the outage remain valid.
 Symptoms: evaluation jobs fail and retry with backoff (10, 60, 300, 900
 seconds) and eventually dead-letter; participants keep submitting fine.
 Response: no participant impact while it is brief. Restore gt access, then
-requeue dead evaluation jobs after confirming the handler state. The matcher
+requeue dead evaluation jobs after confirming the handler state, using the
+step-up-protected `POST /v1/admin/jobs/{job_id}/requeue` endpoint (find the
+job id in the live-ops dead-letter list, `job_queue.dead_letter_jobs`, which
+shows the ten most recent dead jobs with id, kind and last error; fall back
+to the System health job counts to detect them). The matcher
 is a pure function of report, ground truth revision, rule set, and claims, so
 replays are safe.
 
@@ -330,20 +334,28 @@ through the admin roster.
    enqueued when that submission was accepted; the worker continues draining
    those jobs. This action does not apply release-default review points or
    penalties.
-3. Record functional test results while the stage is active, paused, ended or
-   evaluating, but never after publication: Challenge tools > Ground-truth
+3. Record functional test results while the stage is active, paused, ended,
+   evaluating, or released-but-unpublished (a legacy released stage with a
+   null marker stays workable so its blockers can clear), but never after
+   publication: Challenge tools > Ground-truth
    test results (step-up required), one submission at a time
    (`submission_id`, tests_passed, tests_total). Each recording enqueues the
    functional_test ledger application (ADR-019). It must be accepted before
    result publication.
 4. Clear required review work. Submissions in needs_review/in_review and
    open review items other than optional auto-accept confirmation must be
-   resolved. Queued, running or dead-lettered scoring jobs also block release.
-   Recover or replay failed jobs; do not treat a dead-letter as completed.
+   resolved. Queued, running or dead-lettered scoring jobs also block release,
+   and for level stages so do participants the deadline auto-submit scanner
+   still owes a submission (wait for the scan or requeue a dead
+   auto-submit job). Recover a dead-lettered job with the step-up-protected
+   `POST /v1/admin/jobs/{job_id}/requeue` (job ids are listed in the live-ops
+   dead-letter list) after confirming the handler state;
+   do not treat a dead-letter as completed.
 5. Release: confirm the Step-Up panel still shows a recent
    confirmation, then use Release row, Release results:
    `POST /v1/admin/stages/{stage_id}/release` with `{"action": "release"}`.
-   The API refuses publication while scoring jobs or required reviews remain.
+   The API refuses publication while scoring jobs, required reviews, or
+   promised auto-submissions remain.
    The stage enters released, but participant data stays hidden until the
    release worker applies default review quality (0.8, RELEASE_DEFAULT,
    disputable) where needed, applies capped penalties, sets

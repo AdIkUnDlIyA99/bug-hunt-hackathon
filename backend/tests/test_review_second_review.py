@@ -34,6 +34,22 @@ def test_needs_second_review_creates_independent_review_task(client):
             .mappings()
             .one()
         )
+        # Give the submission a claimed award unit so the second reviewer's
+        # decision has a real scoring effect to apply.
+        from app.db import gt_session
+
+        with gt_session() as g:
+            bug = (
+                g.execute(
+                    text(
+                        "SELECT code, points FROM gt.gt_bugs "
+                        "WHERE challenge_version_id = CAST(:c AS uuid) ORDER BY code LIMIT 1"
+                    ),
+                    {"c": str(context["challenge_version_id"])},
+                )
+                .mappings()
+                .one()
+            )
         s.execute(
             text(
                 "INSERT INTO app.submissions "
@@ -54,6 +70,21 @@ def test_needs_second_review_creates_independent_review_task(client):
                 "key": f"second-review-{uuid.uuid4().hex[:12]}",
                 "hash": "a" * 64,
                 "receipt": uuid.uuid4().hex[:16].upper(),
+            },
+        )
+        s.execute(
+            text(
+                "INSERT INTO app.award_claims (id, event_id, stage_id, team_id, award_unit_id, submission_id) "
+                "VALUES (CAST(:id AS uuid), CAST(:event AS uuid), CAST(:stage AS uuid), "
+                "CAST(:team AS uuid), :code, CAST(:submission AS uuid))"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "event": str(context["event_id"]),
+                "stage": stage_id,
+                "team": str(context["team_id"]),
+                "code": bug["code"],
+                "submission": submission_id,
             },
         )
         s.execute(
@@ -120,9 +151,21 @@ def test_needs_second_review_creates_independent_review_task(client):
     second_claim = second_reviewer.post(f"/v1/review/items/{second_item_id}/claim")
     assert second_claim.status_code == 200, second_claim.text
 
+    # Chain termination: the second item must end in a terminal decision.
+    chained = second_reviewer.post(
+        f"/v1/review/items/{second_item_id}/decision",
+        json={"decision": "needs_second_review", "rubric": {}, "notes": "Try to chain a third review."},
+    )
+    assert chained.status_code == 422, chained.text
+    assert chained.json()["error"]["details"]["decision"] == "A second review cannot request another second review."
+
     second_decision = second_reviewer.post(
         f"/v1/review/items/{second_item_id}/decision",
-        json={"decision": "accept_full", "rubric": {}, "notes": "Independent second review complete."},
+        json={
+            "decision": "accept_full",
+            "rubric": {"functionality": 1.0, "root_cause": 1.0, "code_quality": 1.0, "testing": 1.0, "evidence": 1.0},
+            "notes": "Independent second review complete.",
+        },
     )
     assert second_decision.status_code == 200, second_decision.text
 
@@ -146,3 +189,35 @@ def test_needs_second_review_creates_independent_review_task(client):
 
     assert final_status == "decided"
     assert open_items == 0
+
+    # Scoring effect: only the second reviewer's decision applies, producing
+    # exactly one code_review award entry derived from their rubric (all 1.0
+    # gives review_quality 1.0, so points = bug_points * code_review weight).
+    worker_drain()
+    with app_session() as s:
+        entries = (
+            s.execute(
+                text(
+                    "SELECT component, kind, points, reason_code FROM app.score_ledger_entries "
+                    "WHERE submission_id = CAST(:id AS uuid)"
+                ),
+                {"id": submission_id},
+            )
+            .mappings()
+            .all()
+        )
+        event_config = (
+            s.execute(
+                text("SELECT config FROM app.events WHERE id = CAST(:e AS uuid)"), {"e": str(context["event_id"])}
+            ).scalar_one()
+            or {}
+        )
+        weights = event_config.get("scoring", {}).get(
+            "weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2}
+        )
+    assert len(entries) == 1
+    assert entries[0]["component"] == "code_review"
+    assert entries[0]["kind"] == "award"
+    assert entries[0]["reason_code"] == "ACCEPT_FULL"
+    expected = round(float(bug["points"]) * float(weights["code_review"]), 2)
+    assert abs(float(entries[0]["points"]) - expected) < 0.005, (entries[0]["points"], expected)

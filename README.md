@@ -91,7 +91,8 @@ privacy notice and terms. Engineering: `docs/API_REFERENCE.md`,
 `docs/AUTONOMOUS_DECISION_LOG.md`, `docs/ONE_SHOT_ACCEPTANCE_CRITERIA.md`,
 `docs/KNOWNS_LIMITATIONS_AND_FOLLOWUPS.md`. Design:
 `docs/FRONTEND_DESIGN_DIRECTION.md`. AI tooling:
-`docs/AI_TOOLING_RESEARCH_AND_DECISION.md`.
+`docs/AI_TOOLING_RESEARCH_AND_DECISION.md`. Proposed admin-console
+capability gaps: `docs/ADMIN_CONSOLE_GAPS_SPEC.md`.
 
 ## Status and limits (honest)
 

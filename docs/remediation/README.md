@@ -2,7 +2,7 @@
 
 **Status:** In progress. This register is not an event-READY approval.  
 **Updated:** 2026-11-28  
-**PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62)  
+**PR:** [#62](https://github.com/devansh1012007/bug-hunt-hackathon/pull/62) (fork-internal remediation PR; the changes reach the upstream repository through [#52](https://github.com/architgore050/bug-hunt-hackathon/pull/52))  
 **Branch:** `remediation/2026-11-28-p0-p1`  
 **Merge base before synchronization:** `31720a807a5a2e1513d677673fe731b8a23c5cf6`  
 **Main synchronized from:** `bf34173a499e077a1bac3fd4e44c001ef8dd034d`  
@@ -92,7 +92,7 @@ score-affecting result.
 
 ### 3.3 Atomic participant visibility
 
-Migration `0010_stage_results_publication.sql` adds nullable
+Migration `0011_stage_results_publication.sql` adds nullable
 `app.stages.results_published_at`. No unsafe automatic backfill is performed
 for legacy released stages. Such rows remain hidden until an organizer safely
 re-runs the explicit release path.
@@ -155,7 +155,7 @@ Conflict resolution policy:
    implementations.
 6. Preserve the current main CI workflow: six PostgreSQL-backed backend test shards plus a combined coverage gate; retain the corresponding current main CI/CD pipeline documentation.
 7. Preserve main's `0009_scoring_pipeline.sql`; add the publication schema change as
-   `0010_stage_results_publication.sql`.
+   `0011_stage_results_publication.sql`.
 8. Keep the branch as a normal two-parent merge descendant. No force-push and
    no merge of the PR into main is performed by this remediation step.
 
@@ -170,7 +170,7 @@ legacy password-reset token flows are not reintroduced.
 | Workstream | Status | Evidence / next gate |
 |---|---|---|
 | WP0 source inventory | Partial | 389 historical records preserved; companion canonical active-issues register remains unavailable. |
-| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0010, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
+| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0011, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
 | Independent second review | Implemented; merged-head verification pending | Independent review task and first-reviewer exclusion test. |
 | Main scoring and flag correctness | Preserved | Main-branch award-unit model, unique GT flag identity and concurrency/redelivery tests retained. |
 | REM-001 tenant/event scope | Open blocker | Requires cross-route authorization work. |

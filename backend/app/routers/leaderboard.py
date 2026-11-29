@@ -1,7 +1,10 @@
 """Leaderboard and results (spec LBD-01/RES-01).
 
-Visibility follows the frozen stage config: hidden | frozen (delayed snapshots)
-| live. Participants never see other participants' reports or per-bug detail.
+Participant visibility is gated by publication completion: nothing is shown
+until the stage is released/final with a non-null results_published_at
+marker. The configured modes (hidden | frozen with delayed snapshots | live)
+shape what is visible after publication. Participants never see other
+participants' reports or per-bug detail.
 """
 
 from __future__ import annotations
@@ -123,14 +126,10 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
     with app_session() as s:
         # REM-001: tenant-scoped stage lookup before any result read.
         stage = require_stage_in_tenant(s, stage_id, p.tenant_id)
-        # REM-009: results are score-bearing. Before the stage's feedback is
-        # released they must not be served at all: a 200 with released:false
-        # is a soft gate the client may ignore, so raise RELEASE_BLOCKED.
-        if not _stage_feedback_released(s, stage_id):
-            # MANUAL-REVALIDATION (REM-062): terminal-state/time semantics need contract tests.
-            raise ApiError("RELEASE_BLOCKED", details={"reason": "Feedback not released for this stage."})
         # Resolve membership inside this stage's event. A user's membership in
-        # a different event must never authorize access to this event's score.
+        # a different event must never authorize access to this event's score,
+        # and a non-member must NOT learn whether the stage exists at all
+        # (return 404 before any release-state signal leaks via RELEASE_BLOCKED).
         team = s.execute(
             text(
                 "SELECT tm.team_id FROM app.team_members tm "
@@ -145,6 +144,14 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
         ).first()
         if team is None:
             raise ApiError("NOT_FOUND")
+        # REM-009: results are score-bearing. Before the stage's feedback is
+        # released they must not be served at all: a 200 with released:false
+        # is a soft gate the client may ignore, so raise RELEASE_BLOCKED.
+        # (Checked AFTER team membership so non-members get a uniform 404
+        # and do not learn the stage's release state.)
+        if not _stage_feedback_released(s, stage_id):
+            # MANUAL-REVALIDATION (REM-062): terminal-state/time semantics need contract tests.
+            raise ApiError("RELEASE_BLOCKED", details={"reason": "Feedback not released for this stage."})
 
         released = stage["status"] in ("released", "final") and stage["results_published_at"] is not None
         if not released:
