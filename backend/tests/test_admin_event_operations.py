@@ -601,10 +601,24 @@ def test_organizer_participant_listing_supports_search_team_filter_and_paginatio
     assert len(base.json()["participants"]) == 1
     assert base.json()["limit"] == 1 and base.json()["offset"] == 0
 
+    default_page = organizer.get(f"/v1/admin/events/{event_id}/participants")
+    assert default_page.status_code == 200, default_page.text
+    assert default_page.json()["total"] == 2
+    assert len(default_page.json()["participants"]) == 2
+    assert default_page.json()["limit"] == 500
+
     filtered = organizer.get(f"/v1/admin/events/{event_id}/participants?search=Person%201&team_id={teams[1]}")
     assert filtered.status_code == 200, filtered.text
     assert filtered.json()["total"] == 1
     assert filtered.json()["participants"][0]["email"] == "filter-1@example.com"
+
+    invalid_team = organizer.get(f"/v1/admin/events/{event_id}/participants?team_id=not-a-uuid")
+    assert invalid_team.status_code == 422, invalid_team.text
+    assert invalid_team.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    blank_search = organizer.get(f"/v1/admin/events/{event_id}/participants?search=%20%20")
+    assert blank_search.status_code == 422, blank_search.text
+    assert blank_search.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_admin_managed_participant_registration_replaces_invites(client):

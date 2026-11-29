@@ -1180,9 +1180,9 @@ def admin_reset_user_password(
 @router.get("/admin/events/{event_id}/participants")
 def list_participants(
     event_id: str,
-    search: str | None = Query(default=None, min_length=1, max_length=160),
+    search: str | None = Query(default=None, max_length=160),
     team_id: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=500, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     p: Principal = Depends(require_organizer),
 ):
@@ -1195,9 +1195,20 @@ def list_participants(
             is None
         ):
             raise ApiError("NOT_FOUND")
+        search_term = search.strip() if search is not None else None
+        if search is not None and not search_term:
+            raise ApiError("VALIDATION_ERROR", details={"search": "Search must not be blank."})
+        if team_id is not None:
+            try:
+                team_id = str(uuid.UUID(team_id))
+            except ValueError:
+                raise ApiError("VALIDATION_ERROR", details={"team_id": "Must be a valid UUID."}) from None
+        escaped_search = (
+            search_term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") if search_term else None
+        )
         params: dict[str, object] = {
             "e": event_id,
-            "search": f"%{search.strip()}%" if search else None,
+            "search": f"%{escaped_search}%" if escaped_search else None,
             "team": team_id,
             "limit": limit,
             "offset": offset,
@@ -1208,7 +1219,8 @@ def list_participants(
                 "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                 "JOIN app.users u ON u.id = tm.user_id WHERE "
                 "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
-                "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
+                "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search ESCAPE '\\' "
+                "OR u.email ILIKE :search ESCAPE '\\') "
                 "AND (CAST(:team AS uuid) IS NULL OR t.id = CAST(:team AS uuid))"
             ),
             params,
@@ -1222,7 +1234,8 @@ def list_participants(
                     "JOIN app.users u ON u.id = tm.user_id "
                     "WHERE "
                     "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
-                    "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
+                    "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search ESCAPE '\\' "
+                    "OR u.email ILIKE :search ESCAPE '\\') "
                     "AND (CAST(:team AS uuid) IS NULL OR t.id = CAST(:team AS uuid)) "
                     "ORDER BY lower(u.email), u.id LIMIT :limit OFFSET :offset"
                 ),
