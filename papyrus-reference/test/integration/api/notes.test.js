@@ -134,3 +134,99 @@ test("notes cannot be edited by anyone but the author", async () => {
     await app.close();
   }
 });
+
+test("page two returns the next disjoint slice", async () => {
+  const app = await startApp();
+  try {
+    const all = await app.call("GET", "/api/notes?limit=100");
+    assert.equal(all.status, 200);
+    const orderedIds = all.body.notes.map((n) => n.id);
+    assert.ok(orderedIds.length >= 4, "the seed has at least two full pages");
+
+    const first = await app.call("GET", "/api/notes?limit=2&page=1");
+    const second = await app.call("GET", "/api/notes?limit=2&page=2");
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    const firstIds = first.body.notes.map((n) => n.id);
+    const secondIds = second.body.notes.map((n) => n.id);
+    assert.equal(firstIds.length, 2);
+    assert.equal(secondIds.length, 2);
+    assert.deepEqual(firstIds, orderedIds.slice(0, 2), "page one follows the default order");
+    assert.deepEqual(secondIds, orderedIds.slice(2, 4), "page two is the next slice of that order");
+    assert.equal(new Set([...firstIds, ...secondIds]).size, 4, "the pages do not overlap");
+    assert.equal(first.body.page.offset, 0);
+    assert.equal(second.body.page.offset, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test("an oversized page number returns an empty page", async () => {
+  const app = await startApp();
+  try {
+    const res = await app.call("GET", "/api/notes?limit=2&page=100000000000000000000");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.notes, []);
+    assert.ok(Number.isSafeInteger(res.body.page.offset), "the offset stays bindable by SQLite");
+  } finally {
+    await app.close();
+  }
+});
+
+test("note ids are parsed strictly", async () => {
+  const app = await startApp();
+  try {
+    for (const id of ["1.5", "7abc"]) {
+      const res = await app.call("GET", `/api/notes/${id}`);
+      assert.equal(res.status, 400, `${id} is not a canonical note id`);
+      assert.equal(res.body.error, "field_invalid");
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("title sort is case-insensitive with an id tie-break", async () => {
+  const app = await startApp();
+  try {
+    const { cookie } = await registerUser(app);
+    const created = await app.call("POST", "/api/notes", {
+      cookie,
+      body: { title: "subnetting cheatsheet", body: "lowercase copy", subject: "networks" },
+    });
+    assert.equal(created.status, 201);
+    const res = await app.call("GET", "/api/notes?sort=title&order=asc&limit=100");
+    const titles = res.body.notes.map((n) => n.title.toLowerCase());
+    for (let i = 1; i < titles.length; i += 1) {
+      assert.ok(titles[i - 1] <= titles[i], "titles are ordered case-insensitively");
+    }
+    const tied = res.body.notes.filter((n) => n.title.toLowerCase() === "subnetting cheatsheet");
+    assert.deepEqual(
+      tied.map((n) => n.id),
+      [2, created.body.note.id],
+      "equal titles break ties by ascending id"
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("a non-owner cannot delete someone else's note", async () => {
+  const app = await startApp();
+  try {
+    const a = await registerUser(app);
+    const b = await registerUser(app);
+    const created = await app.call("POST", "/api/notes", {
+      cookie: a.cookie,
+      body: { title: "Private", body: "body", subject: "systems" },
+    });
+    assert.equal(created.status, 201);
+    const hijack = await app.call("DELETE", `/api/notes/${created.body.note.id}`, { cookie: b.cookie });
+    assert.equal(hijack.status, 404);
+    assert.equal(hijack.body.error, "note_not_found");
+    const still = await app.call("GET", `/api/notes/${created.body.note.id}`);
+    assert.equal(still.status, 200, "the note survives a non-owner delete");
+  } finally {
+    await app.close();
+  }
+});

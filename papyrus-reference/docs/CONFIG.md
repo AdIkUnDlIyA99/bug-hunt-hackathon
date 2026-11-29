@@ -29,6 +29,12 @@ The credential endpoints (register, login) sit behind a fixed-window limiter
 minute) and `MAX_REQUESTS_PER_WINDOW` is 40 attempts per client IP. The
 41st attempt inside one window receives a 429 with `Retry-After`.
 
+## Digest worker cadence
+
+`PAPYRUS_DIGEST_S` overrides `digestIntervalSeconds` (default 300 seconds).
+`startWorker` applies a 30-second floor, so a configured value below 30 still
+runs the worker every 30 seconds.
+
 ## Page size rules
 
 `PAPYRUS_PAGE_LIMIT` must parse to a positive integer; anything else falls
