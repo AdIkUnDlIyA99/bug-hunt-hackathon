@@ -470,6 +470,10 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         "editable": level_no >= 3,
         "repo_option": {"option_key": choice["option_key"], "title": choice["title"]},
         "challenge_id": challenge_id,
+        # Level 3-only workspace materials (repair set, agent rules, handoff
+        # draft). Delivered here, behind the gate this endpoint just enforced;
+        # never through the explain read, which is ungated by design.
+        "workspace_brief_md": cfg.get("workspace_brief_md") if level_no >= 3 else None,
         "files": [dict(f) for f in files],
         "draft": {
             "payload": draft["payload"],
@@ -724,7 +728,7 @@ def team_score(p: Principal = Depends(get_principal)):
         stages = (
             s.execute(
                 text(
-                    "SELECT id, ordinal, name, config FROM app.stages "
+                    "SELECT id, ordinal, name, config, status, results_published_at FROM app.stages "
                     "WHERE event_id = CAST(:e AS uuid) AND kind = 'level' ORDER BY ordinal"
                 ),
                 {"e": event_id},
@@ -758,6 +762,7 @@ def team_score(p: Principal = Depends(get_principal)):
                     "SELECT st.id AS stage_id, st.ordinal AS level_no, st.name, l.component, SUM(l.points) AS points "
                     "FROM app.score_ledger_entries l JOIN app.stages st ON st.id = l.stage_id "
                     "WHERE l.team_id = CAST(:t AS uuid) AND st.event_id = CAST(:e AS uuid) AND st.kind = 'level' "
+                    "AND st.status IN ('released', 'final') AND st.results_published_at IS NOT NULL "
                     "GROUP BY st.id, st.ordinal, st.name, l.component ORDER BY st.ordinal"
                 ),
                 {"t": team_id, "e": event_id},
@@ -790,11 +795,14 @@ def team_score(p: Principal = Depends(get_principal)):
     for stage in stages:
         level_no = int(stage["ordinal"])
         evaluation = evaluations.get(stage["id"], {})
-        submission_count = int(evaluation.get("submission_count") or 0)
-        evaluation_status = "not_submitted"
-        if submission_count:
-            evaluation_status = "evaluating" if evaluation.get("evaluating") else "complete"
         released = bool(released_by_stage.get(str(stage["id"]), False))
+        published = stage["status"] in ("released", "final") and stage["results_published_at"] is not None
+        submission_count = int(evaluation.get("submission_count") or 0) if published else 0
+        evaluation_status = "not_released"
+        if published:
+            evaluation_status = "not_submitted"
+            if submission_count:
+                evaluation_status = "evaluating" if evaluation.get("evaluating") else "complete"
         by_level[level_no] = {
             "level_no": level_no,
             "name": stage["name"],

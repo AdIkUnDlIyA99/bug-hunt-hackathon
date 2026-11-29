@@ -79,7 +79,7 @@ def list_announcements(
         rows = (
             s.execute(
                 text(
-                    "SELECT a.id, a.event_id, a.severity, a.audience, a.body, a.created_at, "
+                    "SELECT a.id, a.event_id, a.severity, a.audience, a.body, a.created_at, "  # nosec B608  # clauses are static literals; the audience f-string interpolates _audience_filter(p), which returns one of two module-level constants by p.role (auth-derived, not request input); user values bound via :eid/:cts/:cid/:n
                     "u.name AS author, a.id AS _cursor_id "
                     "FROM app.announcements a JOIN app.users u ON u.id = a.created_by "
                     "WHERE " + " AND ".join(clauses) + " ORDER BY a.created_at DESC, a.id DESC LIMIT :n"

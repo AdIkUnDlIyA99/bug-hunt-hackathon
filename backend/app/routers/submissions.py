@@ -385,6 +385,15 @@ def create_submission(
     )
 
 
+def _feedback_is_published(row) -> bool:
+    """Only expose per-submission verdicts after the stage publication transaction commits."""
+    return (
+        bool(row["feedback_released"])
+        and row["stage_status"] in ("released", "final")
+        and row["results_published_at"] is not None
+    )
+
+
 def _receipt(row, member, *, replay: bool) -> dict:
     return {
         "submission_id": str(row["id"]),
@@ -405,9 +414,11 @@ def my_submissions(p: Principal = Depends(get_principal)):
         rows = (
             s.execute(
                 text(
-                    "SELECT id, kind, title, file_path, line_start, line_end, category, status, receipt_code, "
-                    "received_at, flag_code, feedback_released, matched_bug_code, points_visible "
-                    "FROM app.submissions WHERE author_id = CAST(:u AS uuid) ORDER BY received_at DESC LIMIT 200"
+                    "SELECT sub.id, sub.kind, sub.title, sub.file_path, sub.line_start, sub.line_end, sub.category, "
+                    "sub.status, sub.receipt_code, sub.received_at, sub.flag_code, sub.feedback_released, "
+                    "sub.matched_bug_code, sub.points_visible, st.status AS stage_status, st.results_published_at "
+                    "FROM app.submissions sub JOIN app.stages st ON st.id = sub.stage_id "
+                    "WHERE sub.author_id = CAST(:u AS uuid) ORDER BY sub.received_at DESC LIMIT 200"
                 ),
                 {"u": p.id},
             )
@@ -428,12 +439,14 @@ def my_submissions(p: Principal = Depends(get_principal)):
             "received_at": r["received_at"].isoformat(),
             "flag_code": r["flag_code"] if r["kind"] == "ctf_flag" else None,
         }
-        # feedback_mode=hidden until release (INT-01): statuses coarse before release
-        if r["feedback_released"]:
+        # The legacy per-submission flag alone is not sufficient: old releases
+        # may have exposed feedback before all scoring work had drained.
+        if _feedback_is_published(r):
             item["status"] = r["status"]
             item["matched_bug_code"] = r["matched_bug_code"]
             item["points_visible"] = float(r["points_visible"] or 0)
         else:
+            # Do not reveal intermediate or terminal evaluator states before publication.
             item["status"] = "received"
         out.append(item)
     return {"submissions": out}
@@ -447,6 +460,7 @@ def my_submission(submission_id: str, p: Principal = Depends(get_principal)):
         r = require_submission_in_tenant(s, submission_id, p.tenant_id)
     if str(r["author_id"]) != p.id:
         raise ApiError("NOT_FOUND")
+    feedback_visible = _feedback_is_published(r)
     return {
         "id": str(r["id"]),
         "kind": r["kind"],
@@ -458,9 +472,9 @@ def my_submission(submission_id: str, p: Principal = Depends(get_principal)):
         "receipt_code": r["receipt_code"],
         "received_at": r["received_at"].isoformat(),
         "payload": r["payload"],
-        "released": bool(r["feedback_released"]),
-        "matched_bug_code": r["matched_bug_code"] if r["feedback_released"] else None,
-        "points": float(r["points_visible"] or 0) if r["feedback_released"] else None,
+        "released": feedback_visible,
+        "matched_bug_code": r["matched_bug_code"] if feedback_visible else None,
+        "points": float(r["points_visible"] or 0) if feedback_visible else None,
     }
 
 
@@ -481,7 +495,7 @@ def create_dispute(submission_id: str, body: DisputeIn, request: Request, p: Pri
         r = require_submission_in_tenant(s, submission_id, p.tenant_id)
         if str(r["author_id"]) != p.id:
             raise ApiError("NOT_FOUND")
-        if not r["feedback_released"]:
+        if not _feedback_is_published(r):
             raise ApiError("VALIDATION_ERROR", details={"dispute": "Disputes open after results are released."})
         s.execute(
             text(

@@ -72,7 +72,8 @@ class Settings(BaseSettings):
     max_body_bytes: int = 512 * 1024
     submission_max_desc_chars: int = 2000
     max_concurrent_requests_per_user: int = 20
-    # Maximum number of participants assigned to one team.
+    # Per-team member cap enforced on every roster add/reassign. The separate
+    # event-wide participant cap is stored on the events row.
     max_team_members: int = 6
     # Artifact uploads (Levels 3-4): spec default 5 MB; the transport cap adds
     # headroom for multipart encoding. Configurable per deployment.

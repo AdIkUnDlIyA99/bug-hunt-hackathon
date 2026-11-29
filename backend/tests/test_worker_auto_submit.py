@@ -43,6 +43,12 @@ def _prepare_level(case: dict, level_no: int, *, lock: bool, draft: dict | None 
             .one()
         )
         session.execute(
+            text(
+                "UPDATE app.stages SET status = 'active', results_published_at = NULL WHERE id = CAST(:stage AS uuid)"
+            ),
+            {"stage": str(stage["id"])},
+        )
+        session.execute(
             text("UPDATE app.events SET status = 'live' WHERE id = CAST(:event AS uuid)"), {"event": case["event_id"]}
         )
         session.execute(
@@ -97,7 +103,7 @@ def _valid_draft() -> dict:
                 "category": "logic",
                 "description": "The handler uses the account identifier where the note identifier is required.",
                 "evidence": "The request changed a different note than the one named in the URL.",
-                "locations": [{"file_path": "db.js", "line_start": 40, "line_end": 42}],
+                "locations": [{"file_path": "http/routes/notes.js", "line_start": 40, "line_end": 42}],
             }
         ]
     }

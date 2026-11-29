@@ -105,7 +105,7 @@ def audit_verify(session: Session, event_scope: str | None = None, limit: int = 
         binds["s"] = event_scope
     rows = session.execute(
         text(
-            "SELECT id, event_scope, seq, actor_id, actor_role, action, entity_type, entity_id, "
+            "SELECT id, event_scope, seq, actor_id, actor_role, action, entity_type, entity_id, "  # nosec B608  # scopes_clause is "" or "WHERE event_scope = :s"; scope value bound via :s, row count via :n
             "request_id, details, prev_hash, hash FROM audit.entries "
             f"{scopes_clause} ORDER BY event_scope, seq LIMIT :n"
         ),

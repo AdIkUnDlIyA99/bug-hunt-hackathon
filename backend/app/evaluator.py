@@ -230,6 +230,16 @@ def evaluate_submission(payload: dict) -> None:
 def create_review_item(payload: dict) -> None:
     submission_id = payload["submission_id"]
     with app_session() as session:
+        stage = session.execute(
+            text(
+                "SELECT st.status, st.results_published_at FROM app.submissions sub "
+                "JOIN app.stages st ON st.id = sub.stage_id "
+                "WHERE sub.id = CAST(:sid AS uuid) FOR SHARE OF st"
+            ),
+            {"sid": submission_id},
+        ).first()
+        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+            return
         existing = session.execute(
             text("SELECT 1 FROM app.review_items WHERE submission_id = CAST(:sid AS uuid) AND status <> 'decided'"),
             {"sid": submission_id},
@@ -274,6 +284,14 @@ def verify_flag(payload: dict) -> None:
             )
     with app_session() as session:
         sub = _submission(session, submission_id)
+        if sub is None:
+            raise ValueError("submission missing")
+        stage = session.execute(
+            text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+            {"s": str(sub["stage_id"])},
+        ).first()
+        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+            return
         # Serialize retry detection with the team's other flag awards. A committed
         # bonus for this submission means this job delivery has already succeeded.
         session.execute(
@@ -289,12 +307,6 @@ def verify_flag(payload: dict) -> None:
                 {"sid": submission_id},
             )
             return
-        # Serialize the cap read and ledger write for this team. Without this
-        # lock, concurrent workers can each award against the same stale total.
-        session.execute(
-            text("SELECT id FROM app.teams WHERE id = CAST(:team AS uuid) FOR UPDATE"),
-            {"team": str(sub["team_id"])},
-        ).scalar_one()
         # Award units are the ground-truth flag rows, not public keys. This
         # keeps pools distinct when challenge versions reuse the same flag_key.
         award_unit_id = str(flag["id"])
@@ -363,6 +375,12 @@ def apply_review_outcome(payload: dict) -> None:
     with app_session() as session:
         sub = _submission(session, submission_id)
         if sub is None:
+            return
+        stage = session.execute(
+            text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+            {"s": str(sub["stage_id"])},
+        ).first()
+        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
             return
         review = (
             session.execute(
@@ -604,6 +622,12 @@ def apply_test_results(payload: dict) -> None:
         sub = _submission(session, submission_id)
         if sub is None:
             return
+        stage = session.execute(
+            text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+            {"s": str(sub["stage_id"])},
+        ).first()
+        if stage is None or stage[0] in ("released", "final") or stage[1] is not None:
+            return
         claims = (
             session.execute(
                 text("SELECT award_unit_id FROM app.award_claims WHERE submission_id = CAST(:sid AS uuid)"),
@@ -662,23 +686,36 @@ def apply_test_results(payload: dict) -> None:
 @jobs.handler("release_feedback")
 def release_feedback(payload: dict) -> None:
     # MANUAL-REVALIDATION (REM-062): terminal-state (RELEASED→FINAL, DISPUTED→RESOLVED) and DB-time cutoff semantics need contract tests.
-    """Stage release: penalties (capped, applied at release only, INT-01/INT-11),
-    code_review defaults for unreviewed accepts, feedback visibility."""
+    """Publish a completed stage only after every scoring/review worker has drained.
+
+    Evaluation is performed by the per-submission workers. This handler is the
+    explicit organizer-triggered publication transaction: it applies any
+    release defaults and penalties, sets the publication marker, exposes
+    submission feedback, and queues the public leaderboard snapshot atomically.
+    """
     stage_id = payload["stage_id"]
     with app_session() as session:
         stage = (
             session.execute(
                 text(
-                    "SELECT st.id, st.status, st.config, e.id AS event_id, e.tenant_id, e.config AS event_config "
-                    "FROM app.stages st JOIN app.events e ON e.id = st.event_id WHERE st.id = CAST(:s AS uuid) FOR UPDATE OF st"
+                    "SELECT st.id, st.status, st.config, st.results_published_at, "
+                    "e.id AS event_id, e.tenant_id, e.config AS event_config "
+                    "FROM app.stages st JOIN app.events e ON e.id = st.event_id "
+                    "WHERE st.id = CAST(:s AS uuid) FOR UPDATE OF st"
                 ),
                 {"s": stage_id},
             )
             .mappings()
             .first()
         )
-        if stage is None or stage["status"] not in ("evaluating", "released", "final"):
+        if stage is None or payload.get("publish") is not True:
             return
+        if stage["status"] not in ("released", "final") or stage["results_published_at"] is not None:
+            return
+        blockers = jobs.stage_release_blockers(session, stage_id)
+        if any(blockers.values()):
+            raise RuntimeError(f"stage release blocked by unfinished work: {blockers}")
+
         cfg = stage["config"] or {}
         weights = (
             (stage["event_config"] or {})
@@ -803,7 +840,8 @@ def release_feedback(payload: dict) -> None:
                     {"sid": str(a["id"])},
                 )
 
-        # 2. penalties for definitively invalid reports, capped (applied at release only)
+        # 2. Apply false-positive penalties once per team. The component check
+        # makes the idempotency condition explicit in addition to the reason code.
         if float(penalty_cfg.get("fp_factor", 0)) > 0:
             rejects = (
                 session.execute(
@@ -816,44 +854,54 @@ def release_feedback(payload: dict) -> None:
                 .mappings()
                 .all()
             )
-            for r in rejects:
+            for row in rejects:
                 existing = session.execute(
                     text(
                         "SELECT 1 FROM app.score_ledger_entries WHERE stage_id = CAST(:s AS uuid) "
-                        "AND team_id = CAST(:t AS uuid) AND reason_code = 'INVALID_REPORT_PENALTY' LIMIT 1"
+                        "AND team_id = CAST(:t AS uuid) AND component = 'penalty' "
+                        "AND reason_code = 'INVALID_REPORT_PENALTY' LIMIT 1"
                     ),
-                    {"s": stage_id, "t": str(r["team_id"])},
+                    {"s": stage_id, "t": str(row["team_id"])},
                 ).first()
                 if existing:
                     continue
                 penalty_each = severity_points["low"] * float(penalty_cfg.get("fp_factor", 0.25))
                 # (REM-071) stage_max is computed once per stage above, not per team
                 cap = stage_max * float(penalty_cfg.get("cap_fraction", 0.2))
-                penalty_total = min(penalty_each * int(r["n"]), cap)
+                penalty_total = min(penalty_each * int(row["n"]), cap)
                 if penalty_total > 0:
                     add_ledger_entry(
                         session,
-                        tenant_id=str(r["tenant_id"]),
+                        tenant_id=str(row["tenant_id"]),
                         event_id=str(stage["event_id"]),
                         stage_id=stage_id,
-                        team_id=str(r["team_id"]),
+                        team_id=str(row["team_id"]),
                         component="penalty",
                         kind="penalty",
                         points=-penalty_total,
                         reason_code="INVALID_REPORT_PENALTY",
-                        note=f"{int(r['n'])} invalid report(s), capped at {cap:.1f}",
+                        note=f"{int(row['n'])} invalid report(s), capped at {cap:.1f}",
                     )
 
-        # 3. publish feedback only for the actual release transition
-        if stage["status"] in ("released", "final"):
-            session.execute(
-                text(
-                    "UPDATE app.submissions SET feedback_released = true, points_visible = COALESCE(("
-                    "SELECT SUM(l.points) FROM app.score_ledger_entries l WHERE l.submission_id = app.submissions.id"
-                    "), 0) WHERE stage_id = CAST(:s AS uuid)"
-                ),
-                {"s": stage_id},
-            )
+        # 3. Publish all per-submission results and the stage marker in one
+        # transaction. The public snapshot is queued in this same transaction.
+        session.execute(
+            text(
+                "UPDATE app.submissions SET feedback_released = true, points_visible = COALESCE(("
+                "SELECT SUM(l.points) FROM app.score_ledger_entries l "
+                "WHERE l.submission_id = app.submissions.id), 0) "
+                "WHERE stage_id = CAST(:s AS uuid)"
+            ),
+            {"s": stage_id},
+        )
+        session.execute(
+            text(
+                "UPDATE app.stages SET results_published_at = COALESCE(results_published_at, now()) "
+                "WHERE id = CAST(:s AS uuid)"
+            ),
+            {"s": stage_id},
+        )
+        jobs.enqueue(session, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
 
 
 def _stage_max_points(gts, version_ids: list[str]) -> float:
@@ -883,7 +931,9 @@ def refresh_leaderboard(payload: dict) -> None:
     with app_session() as session:
         stage = (
             session.execute(
-                text("SELECT id, status, config, event_id FROM app.stages WHERE id = CAST(:s AS uuid)"),
+                text(
+                    "SELECT id, status, config, event_id, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"
+                ),
                 {"s": stage_id},
             )
             .mappings()
@@ -891,8 +941,11 @@ def refresh_leaderboard(payload: dict) -> None:
         )
         if stage is None:
             return
-        if stage["status"] in ("released", "final"):
-            release_feedback({"stage_id": stage_id})
+        # A released status alone is not proof that publication completed.
+        # Never let a leaderboard refresh invoke release scoring or expose an
+        # unpublished stage.
+        if stage["status"] in ("released", "final") and stage["results_published_at"] is None:
+            return
         cfg = stage["config"] or {}
         if visibility is None:
             mode = cfg.get("leaderboard_mode", "hidden")

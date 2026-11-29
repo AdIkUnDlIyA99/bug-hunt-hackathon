@@ -90,7 +90,7 @@ def review_queue(
         rows = (
             s.execute(
                 text(
-                    "SELECT ri.id, ri.status, ri.priority, ri.created_at, ri.claimed_by, ri.claimed_at, "
+                    "SELECT ri.id, ri.status, ri.priority, ri.created_at, ri.claimed_by, ri.claimed_at, "  # nosec B608  # where and cursor_sql are AND-joins of static column predicates (tenant_filter_clause uses a literal alias; cursor values bound via :cpri/:cts/:cid); user values bound via row_binds
                     "sub.id AS submission_id, sub.kind, sub.title, sub.file_path, sub.line_start, sub.line_end, "
                     "sub.category, sub.received_at, sub.status AS submission_status, "
                     "sub.flag_code IS NOT NULL AS has_flag "
@@ -105,7 +105,7 @@ def review_queue(
         # The total matches the filters only, never the cursor position (REM-028).
         total = s.execute(
             text(
-                "SELECT count(*) FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "
+                "SELECT count(*) FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "  # nosec B608  # where is the same AND-join of static column predicates used by the row query (no cursor_sql); user values bound via binds
                 f"WHERE {where}"
             ),
             binds,
@@ -143,9 +143,11 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
         row = (
             s.execute(
                 text(
-                    "SELECT ri.id, ri.status, ri.claimed_by, ri.claimed_at, ri.submission_id "
+                    "SELECT ri.id, ri.status, ri.claimed_by, ri.claimed_at, ri.submission_id, ri.reason, "
+                    "st.status AS stage_status, st.results_published_at "
                     "FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "
-                    "WHERE ri.id = CAST(:i AS uuid) AND sub.tenant_id = CAST(:tid AS uuid) FOR UPDATE OF ri"
+                    "JOIN app.stages st ON st.id = sub.stage_id "
+                    "WHERE ri.id = CAST(:i AS uuid) AND sub.tenant_id = CAST(:tid AS uuid) FOR UPDATE OF ri, st"
                 ),
                 {"i": item_id, "tid": tid},
             )
@@ -154,12 +156,28 @@ def claim_item(item_id: str, p: Principal = Depends(require_staff())):
         )
         if row is None:
             raise ApiError("NOT_FOUND")
+        if row["stage_status"] in ("released", "final") or row["results_published_at"] is not None:
+            raise ApiError(
+                "VALIDATION_ERROR", details={"decision": "Results have already been published for this stage."}
+            )
         if row["status"] == "decided":
             raise ApiError("VALIDATION_ERROR", details={"claim": "Item already decided."})
+        if row["reason"] == "needs_second_review":
+            prior_review = s.execute(
+                text(
+                    "SELECT 1 FROM app.reviews WHERE submission_id = "
+                    "(SELECT submission_id FROM app.review_items WHERE id = CAST(:i AS uuid)) "
+                    "AND reviewer_id = CAST(:u AS uuid) LIMIT 1"
+                ),
+                {"i": item_id, "u": p.id},
+            ).first()
+            if prior_review is not None:
+                raise ApiError("AUTH_FORBIDDEN", message="A second review must be completed by a different reviewer.")
         if row["status"] == "claimed" and row["claimed_by"] is not None:
             if str(row["claimed_by"]) == p.id:
                 # REM-012: re-claiming your own live claim is an idempotent no-op.
                 return {"ok": True}
+            # Different reviewer's active claim: conflict if fresh, takeover if stale.
             claimed_at = row["claimed_at"]
             claim_fresh = claimed_at is not None and datetime.now(UTC) - claimed_at < timedelta(
                 minutes=CLAIM_TIMEOUT_MIN
@@ -265,17 +283,18 @@ class DecisionIn(BaseModel):
 # REFACTOR (REM-050): decision handling duplicated with evaluator.apply_review_outcome; extract a shared review-outcome service in v2.
 @router.post("/review/items/{item_id}/decision")
 def record_decision(item_id: str, body: DecisionIn, request: Request, p: Principal = Depends(require_staff())):
-    """Reviewer decision. The ledger application happens in the evaluator job with
-    the matched bug context; here we record the decision and enqueue the work."""
+    """Record a reviewer decision and queue ledger application atomically."""
     with app_session() as s:
         tid = require_tenant(s, p.tenant_id)
         row = (
             s.execute(
                 text(
-                    "SELECT ri.id, ri.status, ri.submission_id, ri.claimed_by, sub.team_id, sub.kind, "
-                    "sub.challenge_version_id "
+                    "SELECT ri.id, ri.status, ri.submission_id, ri.claimed_by, ri.reason, "
+                    "sub.team_id, sub.kind, sub.challenge_version_id, "
+                    "st.status AS stage_status, st.results_published_at "
                     "FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "
-                    "WHERE ri.id = CAST(:i AS uuid) AND sub.tenant_id = CAST(:tid AS uuid) FOR UPDATE OF ri"
+                    "JOIN app.stages st ON st.id = sub.stage_id "
+                    "WHERE ri.id = CAST(:i AS uuid) AND sub.tenant_id = CAST(:tid AS uuid) FOR UPDATE OF ri, st"
                 ),
                 {"i": item_id, "tid": tid},
             )
@@ -284,12 +303,32 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
         )
         if row is None:
             raise ApiError("NOT_FOUND")
+        if row["stage_status"] in ("released", "final") or row["results_published_at"] is not None:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"decision": "Results have already been published for this stage."},
+            )
         if row["status"] == "decided":
             raise ApiError("VALIDATION_ERROR", details={"decision": "Already decided."})
         owns_claim = row["status"] == "claimed" and row["claimed_by"] is not None and str(row["claimed_by"]) == p.id
         # REM-012: deciding requires the reviewer's own live claim; admins keep a documented override.
         if not owns_claim and p.role != "admin":
             raise ApiError("AUTH_FORBIDDEN", message="Claim this item before deciding.")
+        if row["reason"] == "needs_second_review":
+            prior_review = s.execute(
+                text(
+                    "SELECT 1 FROM app.reviews WHERE submission_id = CAST(:sid AS uuid) "
+                    "AND reviewer_id = CAST(:u AS uuid) LIMIT 1"
+                ),
+                {"sid": str(row["submission_id"]), "u": p.id},
+            ).first()
+            if prior_review is not None:
+                raise ApiError("AUTH_FORBIDDEN", message="A second review must be completed by a different reviewer.")
+            if body.decision == "needs_second_review":
+                raise ApiError(
+                    "VALIDATION_ERROR",
+                    details={"decision": "A second review cannot request another second review."},
+                )
 
         # REM-012: terminal-state mapping kept in lockstep with evaluator.apply_review_outcome.
         # unplanned_valid is terminal here (the evaluator scores it); needs_second_review requeues
@@ -302,7 +341,6 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             "unplanned_valid": "decided",
             "needs_second_review": "in_review",
         }[body.decision]
-
         review_id = str(uuid7())
         s.execute(
             text(
@@ -339,13 +377,22 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             text("UPDATE app.submissions SET status=:st WHERE id = CAST(:sid AS uuid)"),
             {"st": sub_status, "sid": str(row["submission_id"])},
         )
-        # The decision is also stored in app.reviews; the worker treats the
-        # persisted row as authoritative and ignores this payload copy.
-        enqueue(
-            s,
-            "apply_review_outcome",
-            {"submission_id": str(row["submission_id"]), "review_id": review_id, "decision": body.decision},
-        )
+        if body.decision == "needs_second_review":
+            # Keep the submission in review and create the second task in the
+            # same transaction. The first reviewer cannot complete that task.
+            s.execute(
+                text(
+                    "INSERT INTO app.review_items (id, submission_id, status, priority, reason) "
+                    "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), 'open', 1, 'needs_second_review')"
+                ),
+                {"id": str(uuid7()), "sid": str(row["submission_id"])},
+            )
+        else:
+            enqueue(
+                s,
+                "apply_review_outcome",
+                {"submission_id": str(row["submission_id"]), "review_id": review_id, "decision": body.decision},
+            )
         audit_write(
             s,
             actor_id=p.id,

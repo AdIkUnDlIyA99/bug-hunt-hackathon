@@ -4,8 +4,10 @@
 
 - kind `level_report` (Levels 1-2): every flag inside the payload is matched
   deterministically against the frozen ground truth for the team's challenge
-  version. Single-location flags use the v1 `decide()` engine; Level 2 flags
-  with several ordered locations use `decide_multi()`. Award claims keep the
+  version, scoped to the submission's level. Level 1 flags use the v1
+  `decide()` engine; Level 2 always uses `decide_multi()`, whose
+  location_coverage gate keeps a single-location (symptom-only) report from
+  auto-accepting a chain award. Award claims keep the
   exactly-once guarantee: UNIQUE (stage, team, award_unit) means one award per
   team per bug, so a teammate's matching report cannot double-award.
 - kind `level_artifact` (Levels 3-4): functional correctness is decided by
@@ -37,6 +39,7 @@ def _submission(session, submission_id: str):
             text(
                 "SELECT s.id, s.kind, s.payload, s.status, s.stage_id, s.event_id, s.team_id, s.author_id, "
                 "s.challenge_version_id, s.received_at, e.tenant_id, st.config AS stage_config, "
+                "st.kind AS stage_kind, st.ordinal AS stage_ordinal, "
                 "e.config AS event_config FROM app.submissions s "
                 "JOIN app.stages st ON st.id = s.stage_id JOIN app.events e ON e.id = s.event_id "
                 "WHERE s.id = CAST(:sid AS uuid)"
@@ -48,8 +51,11 @@ def _submission(session, submission_id: str):
     )
 
 
-def _candidates_for_version(gt_session_, challenge_version_id: str):
-    """Same candidate shape as the v1 evaluator (gt schema, restricted engine)."""
+def _candidates_for_version(gt_session_, challenge_version_id: str, level: int):
+    """Candidate bugs for one challenge version, scoped to the submission's
+    level (expansion spec 1.4). Rows with level NULL are legacy fixtures and
+    stay matchable on every level, which keeps older seeded catalogs working.
+    Same candidate shape as the v1 evaluator (gt schema, restricted engine)."""
     rows = (
         gt_session_.execute(
             text(
@@ -61,9 +67,9 @@ def _candidates_for_version(gt_session_, challenge_version_id: str):
                 "LEFT JOIN (SELECT bug_id, json_agg(json_build_object('file_path', file_path, 'line_start', line_start, "
                 "           'line_end', line_end, 'is_primary', is_primary)) AS locations "
                 "           FROM gt.gt_locations GROUP BY bug_id) loc ON loc.bug_id = b.id "
-                "WHERE b.challenge_version_id = CAST(:c AS uuid)"
+                "WHERE b.challenge_version_id = CAST(:c AS uuid) AND (b.level IS NULL OR b.level = :lvl)"
             ),
-            {"c": challenge_version_id},
+            {"c": challenge_version_id, "lvl": level},
         )
         .mappings()
         .all()
@@ -160,10 +166,14 @@ def evaluate_level_submission(payload: dict) -> None:
             .mappings()
             .all()
         }
-        level_no = int(payload_data.get("level_no") or payload.get("level_no") or 1)
+        level_no = (
+            int(sub["stage_ordinal"])
+            if sub["stage_kind"] == "level" and sub["stage_ordinal"] is not None
+            else int(payload_data.get("level_no") or payload.get("level_no") or 1)
+        )
 
     with gt_session() as gts:
-        candidates = _candidates_for_version(gts, challenge_version_id)
+        candidates = _candidates_for_version(gts, challenge_version_id, level_no)
 
     outcomes: list[str] = []
     first_matched_code: str | None = None
@@ -177,7 +187,11 @@ def evaluate_level_submission(payload: dict) -> None:
                 continue
             locations = flag.get("locations") or []
             report_text = f"{flag.get('description') or ''} {flag.get('evidence') or ''}"
-            if level_no >= 2 and len(locations) > 1:
+            if level_no >= 2:
+                # Level 2 always routes through decide_multi, even for a single
+                # location: location_coverage is the anti-symptom gate, and a
+                # one-location report must never auto-accept a chain award
+                # (expansion spec 5.1). decide_multi handles 1..N locations.
                 # MANUAL-REVALIDATION (REM-013): multi-flag matching needs a blind-validation
                 # precision gate before production trust.
                 decision = decide_multi(

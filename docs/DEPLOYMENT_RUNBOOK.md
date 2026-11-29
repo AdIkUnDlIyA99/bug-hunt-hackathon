@@ -103,16 +103,17 @@ Procedure:
 
 ## Upgrade ordering for the account-policy migrations
 
-For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql` or `0008_drop_team_status.sql`, do not run the old application against the new schema. `0006` breaks only the invite/reset routes it removes, but `0007` and `0008` drop `app.users.status` and `app.teams.status`, which a pre-migration build selects on authenticated routes (every authenticated request reads `users.status`), so a running old build fails across the whole API, not just on removed routes, until the new build is up:
+For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql`, `0008_drop_team_status.sql`, `0009_scoring_pipeline.sql` or `0010_stage_results_publication.sql`, do not run the old application against the new schema. `0006` breaks only the invite/reset routes it removes, but `0007` and `0008` drop `app.users.status` and `app.teams.status`, which a pre-migration build selects on authenticated routes (every authenticated request reads `users.status`), so a running old build fails across the whole API, not just on removed routes, until the new build is up:
 
 1. Stop the old API and worker processes.
 2. Apply database migrations with `scripts/migrate.sh`.
-3. Start the application build that no longer references invite/password-reset tables, `app.users.status` or `app.teams.status`.
+3. Start the application build that no longer references invite/password-reset tables, `app.users.status` or `app.teams.status`, and that understands the new scoring pipeline columns/tables and `stages.results_published_at`.
 4. Migrations 0010 through 0012 (jobs lease owner, artifact status check,
    feature flags table) are additive: they add a nullable column, relax a
    CHECK and create a new table, so they apply live on a running new build
    without the stop-first requirement above.
-4. Verify `/health`, sign in with one participant and one staff test account, and run the PostgreSQL-backed test suite before reopening the event.
+5. Verify `/health`, sign in with one participant and one staff test account, and run the PostgreSQL-backed test suite before reopening the event.
+6. Migration `0010_stage_results_publication.sql` deliberately does not backfill legacy released rows. A stage with a null publication marker remains hidden until an organizer safely completes the explicit release workflow. Never set or backfill this marker manually.
 
 ## Event-specific account lifecycle
 
@@ -149,9 +150,10 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
    - Pause/resume/extend/time-adjustments all require reason codes and are audited (TIM-05).
    - Per-user `time_adjustments` shift only that user's effective deadline.
 8. T-end: `end` -> `evaluate` -> `release`.
-   - `evaluate` runs penalties, code_review defaults and feedback release.
-   - `release` publishes verdicts and the public leaderboard snapshot.
-   - Reviewers should clear the queue before release; `release_feedback` applies the default 0.8 review quality (RELEASE_DEFAULT, disputable) to accepted-but-unreviewed reports.
+   - `evaluate` moves an ended stage to evaluating; it does not apply penalties, review defaults or participant visibility.
+   - Workers complete per-submission evaluation, flag verification, reviewer decisions and organizer-recorded test-result work.
+   - `release` requires fresh step-up and is blocked while queued, running or dead scoring jobs, unresolved submissions or required open review work remain. The publication worker repeats the barrier while holding the stage row lock.
+   - Only after the barrier passes does the worker apply release defaults/penalties, set feedback flags and `results_published_at`, and enqueue the public leaderboard snapshot in the same transaction. Accepted-but-unreviewed award units receive the configured default review quality (default 0.8), recorded as RELEASE_DEFAULT and disputable.
 9. Post-release:
    - Handle disputes via `/v1/admin/disputes` (upheld adjustments append ledger entries).
    - Verify the audit chain (`GET /v1/admin/audit/verify` intact).
@@ -175,3 +177,8 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 - Full host loss (D1): restore per BACKUP_AND_RECOVERY.md on a fresh VM; the SPA on Cloudflare Pages can display a status notice; do not claim automatic failover (master guide: no fake failover claims).
 - Change freeze: no code or config changes during an active round except the documented control actions (OPS-03).
   - If a fix is unavoidable, it goes through rehearsal on D0 first and is announced.
+
+
+## Result publication recovery
+
+A legacy released stage with a null `results_published_at` remains hidden. Do not backfill or set the marker manually. Reconcile queued/running/dead scoring jobs, resolve required review work, then repeat the explicit step-up Release action. The publication worker repeats the same barrier; an incomplete stage remains unpublished. The marker, feedback flags and public snapshot enqueue are committed atomically. A failed publication task should be retried only after the blocking work is reconciled.

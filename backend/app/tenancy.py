@@ -78,7 +78,8 @@ def require_stage_in_tenant(session: Session, stage_id: str | None, tenant_id: s
         session.execute(
             text(
                 "SELECT s.id, s.event_id, s.name, s.kind, s.ordinal, s.status, "
-                "s.starts_at, s.ends_at, s.grace_seconds, s.config, s.rule_set_hash "
+                "s.starts_at, s.ends_at, s.grace_seconds, s.config, s.rule_set_hash, "
+                "s.results_published_at "
                 "FROM app.stages s JOIN app.events e ON e.id = s.event_id "
                 "WHERE s.id = CAST(:sid AS uuid) AND e.tenant_id = CAST(:tid AS uuid)"
             ),
@@ -145,11 +146,13 @@ def require_submission_in_tenant(session: Session, submission_id: str | None, te
     row = (
         session.execute(
             text(
-                "SELECT id, tenant_id, event_id, stage_id, challenge_version_id, team_id, "
-                "author_id, kind, idempotency_key, payload, payload_hash, status, "
-                "receipt_code, title, file_path, line_start, line_end, category, flag_code, "
-                "received_at, feedback_released, matched_bug_code, points_visible "
-                "FROM app.submissions WHERE id = CAST(:sid AS uuid) AND tenant_id = CAST(:tid AS uuid)"
+                "SELECT s.id, s.tenant_id, s.event_id, s.stage_id, s.challenge_version_id, s.team_id, "
+                "s.author_id, s.kind, s.idempotency_key, s.payload, s.payload_hash, s.status, "
+                "s.receipt_code, s.title, s.file_path, s.line_start, s.line_end, s.category, s.flag_code, "
+                "s.received_at, s.feedback_released, s.matched_bug_code, s.points_visible, "
+                "st.status AS stage_status, st.results_published_at "
+                "FROM app.submissions s JOIN app.stages st ON st.id = s.stage_id "
+                "WHERE s.id = CAST(:sid AS uuid) AND s.tenant_id = CAST(:tid AS uuid)"
             ),
             {"sid": submission_id, "tid": tenant_id},
         )

@@ -32,7 +32,7 @@ from ..config import settings
 from ..db import app_engine, app_session, gt_session, health_probe, uuid7
 from ..deps import Principal, require_organizer, step_up_verified
 from ..errors import ApiError
-from ..jobs import enqueue
+from ..jobs import enqueue, stage_release_blockers
 from ..scoring import add_ledger_entry
 from ..tenancy import (
     require_challenge_in_tenant,
@@ -491,7 +491,7 @@ def list_events(
         rows = (
             s.execute(
                 text(
-                    "SELECT e.id, e.slug, e.name, e.status, e.starts_at, e.ends_at, e.timezone, e.duration_minutes, "
+                    "SELECT e.id, e.slug, e.name, e.status, e.starts_at, e.ends_at, e.timezone, e.duration_minutes, "  # nosec B608  # clauses are static column predicates; user values bound via :tid/:status/:cts/:cid/:n
                     "e.max_participants, e.max_teams, e.rules_version, e.config_version, "
                     "e.created_at, e.id AS _cursor_id "
                     "FROM app.events e WHERE "
@@ -786,30 +786,81 @@ def release_results(
     # TWO-PERSON (REM-005): a second approver for result release is deferred to
     # v1; step-up + a mandatory audited reason is enforced here.
     reason = _require_reason(body.reason)
+
+    result = {"ok": True}
     with app_session() as s:
         st_row = require_stage_in_tenant(s, stage_id, p.tenant_id)  # REM-001 tenant scope
-        st = s.execute(
-            text("SELECT status FROM app.stages WHERE id = CAST(:s AS uuid) FOR UPDATE"), {"s": stage_id}
-        ).first()
+        st = (
+            s.execute(
+                text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR UPDATE"),
+                {"s": stage_id},
+            )
+            .mappings()
+            .first()
+        )
         if st is None:
             raise ApiError("NOT_FOUND")
-        if action == "evaluate" and st[0] != "ended":
+        if action == "evaluate" and st["status"] != "ended":
             raise ApiError("VALIDATION_ERROR", details={"transition": "Stage must be ended first."})
         if action == "release":
-            if st[0] not in ("ended", "evaluating"):
-                raise ApiError("VALIDATION_ERROR", details={"transition": f"Cannot release from {st[0]}."})
+            if st["status"] not in ("ended", "evaluating"):
+                raise ApiError("VALIDATION_ERROR", details={"transition": f"Cannot release from {st['status']}."})
             # REM-006: release readiness gate. Block while any review item is
             # open, a dispute is open, or the audit chain is broken.
             ok, blockers = _finalize_preflight(s, str(st_row["event_id"]))
             if not ok:
                 raise ApiError("RELEASE_BLOCKED", details={"reason": "; ".join(blockers), "blockers": blockers})
         if action == "evaluate":
-            s.execute(text("UPDATE app.stages SET status='evaluating' WHERE id = CAST(:s AS uuid)"), {"s": stage_id})
-            enqueue(s, "release_feedback", {"stage_id": stage_id})
+            if st["status"] == "ended":
+                s.execute(
+                    text("UPDATE app.stages SET status='evaluating' WHERE id = CAST(:s AS uuid)"),
+                    {"s": stage_id},
+                )
+            elif st["status"] != "evaluating":
+                raise ApiError(
+                    "VALIDATION_ERROR",
+                    details={"transition": f"Cannot evaluate from {st['status']}."},
+                )
+            # Per-submission jobs were enqueued on acceptance. Evaluation
+            # must not run the release defaults, penalties, or visibility changes.
+            result["evaluating"] = True
+
         elif action == "release":
-            s.execute(text("UPDATE app.stages SET status='released' WHERE id = CAST(:s AS uuid)"), {"s": stage_id})
-            enqueue(s, "release_feedback", {"stage_id": stage_id})
-            enqueue(s, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
+            if st["results_published_at"] is not None:
+                result["already_published"] = True
+            else:
+                if st["status"] not in ("ended", "evaluating", "released", "final"):
+                    raise ApiError(
+                        "VALIDATION_ERROR",
+                        details={"transition": f"Cannot release from {st['status']}."},
+                    )
+                blockers = stage_release_blockers(s, stage_id)
+                if any(blockers.values()):
+                    raise ApiError(
+                        "VALIDATION_ERROR",
+                        message="Results cannot be released while scoring or required review work remains.",
+                        details={"release_blocked": blockers},
+                    )
+
+                pending_publish = s.execute(
+                    text(
+                        "SELECT 1 FROM app.jobs WHERE kind = 'release_feedback' "
+                        "AND payload ->> 'stage_id' = :s AND payload ->> 'publish' = 'true' "
+                        "AND status IN ('queued', 'running') LIMIT 1"
+                    ),
+                    {"s": stage_id},
+                ).first()
+                if st["status"] not in ("released", "final"):
+                    s.execute(
+                        text("UPDATE app.stages SET status='released' WHERE id = CAST(:s AS uuid)"),
+                        {"s": stage_id},
+                    )
+                if pending_publish is not None:
+                    result["release_pending"] = True
+                else:
+                    enqueue(s, "release_feedback", {"stage_id": stage_id, "publish": True})
+                    result["release_pending"] = True
+
         audit_write(
             s,
             actor_id=p.id,
@@ -819,9 +870,9 @@ def release_results(
             entity_id=stage_id,
             request_id=request.state.request_id,
             event_scope=f"event:{st_row['event_id']}",
-            details={"reason": reason},
+            details={"reason": reason, **{k: v for k, v in result.items() if k != "ok"}},
         )
-    return {"ok": True}
+    return result
 
 
 # --- teams and admin-managed participants -------------------------------------
@@ -1257,7 +1308,7 @@ def list_participants(
         rows = (
             s.execute(
                 text(
-                    "SELECT u.id, u.email, u.name, u.role, t.id AS team_id, t.name AS team_name, "
+                    "SELECT u.id, u.email, u.name, u.role, t.id AS team_id, t.name AS team_name, "  # nosec B608  # clauses are static column predicates; user values bound via :e/:email/:team_id/:cemail/:cid/:n
                     "(u.password_hash IS NOT NULL) AS password_set, u.created_at "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.users u ON u.id = tm.user_id "
@@ -1279,7 +1330,7 @@ def list_participants(
     with app_session() as s:
         total = s.execute(
             text(
-                "SELECT count(*) FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                "SELECT count(*) FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "  # nosec B608  # total_clauses are the same static column predicates minus the cursor clause; user values bound via total_binds
                 "JOIN app.users u ON u.id = tm.user_id WHERE " + " AND ".join(total_clauses)
             ),
             total_binds,
@@ -1936,6 +1987,28 @@ def record_test_results(
             )
         if sub["team_id"] is None:
             raise ApiError("VALIDATION_ERROR", details={"submission_id": "Submission has no team to score."})
+
+        stage_state = (
+            s.execute(
+                text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR UPDATE"),
+                {"s": str(sub["stage_id"])},
+            )
+            .mappings()
+            .first()
+        )
+        if stage_state is None:
+            raise ApiError("NOT_FOUND")
+        if stage_state["status"] in ("released", "final") or stage_state["results_published_at"] is not None:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"tests": "Functional-test results cannot be added after publication."},
+            )
+        if stage_state["status"] not in ("active", "paused", "ended", "evaluating"):
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"tests": "Functional-test results can be recorded only during or after an active stage."},
+            )
+
         enqueue(
             s,
             "apply_test_results",
@@ -2315,7 +2388,7 @@ def audit_log(
         rows = (
             s.execute(
                 text(
-                    "SELECT seq, ts, actor_role, action, entity_type, entity_id, request_id, details "
+                    "SELECT seq, ts, actor_role, action, entity_type, entity_id, request_id, details "  # nosec B608  # where_sql is "WHERE " + AND-join of static column predicates; user values bound via binds dict
                     f"FROM audit.entries {where_sql} ORDER BY seq DESC LIMIT :n"
                 ),
                 binds,
@@ -2323,7 +2396,7 @@ def audit_log(
             .mappings()
             .all()
         )
-        total = s.execute(text(f"SELECT count(*) FROM audit.entries {total_where_sql}"), total_binds).scalar_one()
+        total = s.execute(text(f"SELECT count(*) FROM audit.entries {total_where_sql}"), total_binds).scalar_one()  # nosec B608  # total_where_sql is "WHERE " + AND-join of static column predicates; user values bound via total_binds
     items = [dict(r) for r in rows]
     next_cursor = str(items[-1]["seq"]) if items and len(items) >= limit else None
     return {"entries": items, "next_cursor": next_cursor, "total": int(total)}
@@ -2497,7 +2570,7 @@ def list_disputes(
         rows = (
             s.execute(
                 text(
-                    "SELECT d.id, d.status, d.statement, d.created_at, s.title, s.receipt_code, d.submission_id "
+                    "SELECT d.id, d.status, d.statement, d.created_at, s.title, s.receipt_code, d.submission_id "  # nosec B608  # clauses are static column predicates; OFFSET clause is a fixed literal; user values bound via binds
                     "FROM app.disputes d JOIN app.submissions s ON s.id = d.submission_id "
                     "WHERE "
                     + " AND ".join(clauses)
@@ -2513,7 +2586,7 @@ def list_disputes(
         total_binds = {k: v for k, v in binds.items() if k in {"tid", "status", "event_id", "team_id"}}
         total = s.execute(
             text(
-                "SELECT count(*) FROM app.disputes d JOIN app.submissions s ON s.id = d.submission_id WHERE "
+                "SELECT count(*) FROM app.disputes d JOIN app.submissions s ON s.id = d.submission_id WHERE "  # nosec B608  # total_clauses are the same static column predicates minus the cursor clause; user values bound via total_binds
                 + " AND ".join(total_clauses)
             ),
             total_binds,
