@@ -1351,62 +1351,98 @@ def admin_reset_user_password(
 @router.get("/admin/events/{event_id}/participants")
 def list_participants(
     event_id: str,
-    p: Principal = Depends(require_organizer),
-    limit: int = Query(default=100, ge=1, le=200),
+    search: str | None = Query(default=None, max_length=160),
+    team_id: str | None = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     cursor: str | None = None,
     email: str | None = None,
-    team_id: str | None = None,
+    p: Principal = Depends(require_organizer),
 ):
-    """Tenant-scoped participant roster (REM-001) with cursor pagination (REM-028)."""
+    """Tenant-scoped participant roster (REM-001) with roster filters and pagination.
+
+    ``search`` matches name or email case-insensitively with LIKE wildcards
+    escaped; ``email`` is the narrower email-substring filter used by the
+    admin console. When a ``cursor`` is supplied it takes precedence and the
+    page is keyset-paginated; otherwise the page is computed from ``offset``.
+    The response carries both shapes' metadata.
+    """
+    search_term = search.strip() if search is not None else None
+    if search is not None and not search_term:
+        raise ApiError("VALIDATION_ERROR", details={"search": "Search must not be blank."})
+    if search_term is not None and any(ord(char) < 32 for char in search_term):
+        raise ApiError("VALIDATION_ERROR", details={"search": "Search contains an invalid control character."})
+    if team_id is not None:
+        try:
+            team_id = str(uuid.UUID(team_id))
+        except ValueError:
+            raise ApiError("VALIDATION_ERROR", details={"team_id": "Must be a valid UUID."}) from None
+    escaped_search = search_term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") if search_term else None
+    use_cursor = bool(cursor)
     with app_session() as s:
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
         clauses = ["t.event_id = CAST(:e AS uuid)", "u.role = 'participant'"]
         binds: dict = {"e": event_id, "n": limit}
+        if escaped_search:
+            clauses.append("(u.name ILIKE :search ESCAPE '\\' OR u.email ILIKE :search ESCAPE '\\')")
+            binds["search"] = f"%{escaped_search}%"
         if email:
-            clauses.append("lower(u.email) LIKE :email")
-            binds["email"] = f"%{email.lower()}%"
+            escaped_email = email.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            clauses.append("lower(u.email) LIKE :email ESCAPE '\\'")
+            binds["email"] = f"%{escaped_email}%"
         if team_id:
             clauses.append("t.id = CAST(:team_id AS uuid)")
             binds["team_id"] = team_id
         if cursor:
             try:
                 cur_email, cur_id = cursor.split("\t", 1)
+                uuid.UUID(cur_id)  # a tampered cursor must fail as 422, not a DB cast error
             except ValueError as err:
                 raise ApiError("VALIDATION_ERROR", details={"cursor": "Invalid cursor."}) from err
-            clauses.append("(u.email, u.id) > (:cemail, CAST(:cid AS uuid))")
+            clauses.append("(lower(u.email), u.id) > (lower(:cemail), CAST(:cid AS uuid))")
             binds["cemail"] = cur_email
             binds["cid"] = cur_id
+        else:
+            binds["o"] = offset
         rows = (
             s.execute(
                 text(
-                    "SELECT u.id, u.email, u.name, u.role, t.id AS team_id, t.name AS team_name, "  # nosec B608  # clauses are static column predicates; user values bound via :e/:email/:team_id/:cemail/:cid/:n
+                    "SELECT u.id, u.email, u.name, u.role, t.id AS team_id, t.name AS team_name, "  # nosec B608  # clauses are static column predicates; user values bound via :e/:search/:email/:team_id/:cemail/:cid/:n/:o
                     "(u.password_hash IS NOT NULL) AS password_set, u.created_at "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.users u ON u.id = tm.user_id "
-                    "WHERE " + " AND ".join(clauses) + " ORDER BY u.email, u.id LIMIT :n"
+                    "WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY lower(u.email), u.id LIMIT :n"
+                    + ("" if use_cursor else " OFFSET :o")
                 ),
                 binds,
             )
             .mappings()
             .all()
         )
-    items = [dict(r) for r in rows]
-    next_cursor = None
-    if len(items) >= limit:
-        last = items[-1]
-        next_cursor = f"{last['email']}\t{last['id']}"
-    # Total is the count of all rows matching the non-cursor filters only.
-    total_clauses = [c for c in clauses if c != "(u.email, u.id) > (:cemail, CAST(:cid AS uuid))"]
-    total_binds = {k: v for k, v in binds.items() if k in {"e", "email", "team_id"}}
-    with app_session() as s:
+        # Total is the count of all rows matching the non-cursor filters only.
+        total_clauses = [c for c in clauses if not c.startswith("(lower(u.email), u.id)")]
+        total_binds = {k: v for k, v in binds.items() if k in {"e", "search", "email", "team_id"}}
         total = s.execute(
             text(
-                "SELECT count(*) FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "  # nosec B608  # total_clauses are the same static column predicates minus the cursor clause; user values bound via total_binds
+                "SELECT count(DISTINCT u.id) FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "  # nosec B608  # total_clauses are the same static column predicates minus the cursor clause; user values bound via total_binds
                 "JOIN app.users u ON u.id = tm.user_id WHERE " + " AND ".join(total_clauses)
             ),
             total_binds,
         ).scalar_one()
-    return {"participants": items, "next_cursor": next_cursor, "total": int(total)}
+    items = [dict(r) for r in rows]
+    next_cursor = None
+    if use_cursor and len(items) >= limit:
+        last = items[-1]
+        next_cursor = f"{last['email']}\t{last['id']}"
+    return {
+        "participants": items,
+        "next_cursor": next_cursor,
+        "total": int(total),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 # --- challenges ----------------------------------------------------------------
@@ -2472,6 +2508,9 @@ def audit_log(
         total_clauses.append("action = :action")
         total_binds["action"] = action
     if actor_id:
+        # a tampered non-UUID filter must fail as 422, not a 500 from the DB cast
+        if not _is_uuid(actor_id):
+            raise ApiError("VALIDATION_ERROR", details={"actor_id": "Must be a valid UUID."})
         clauses.append("actor_id = CAST(:actor_id AS uuid)")
         binds["actor_id"] = actor_id
         total_clauses.append("actor_id = CAST(:actor_id AS uuid)")
@@ -2482,6 +2521,9 @@ def audit_log(
         total_clauses.append("entity_type = :entity_type")
         total_binds["entity_type"] = entity_type
     if entity_id:
+        # a tampered non-UUID filter must fail as 422, not a 500 from the DB cast
+        if not _is_uuid(entity_id):
+            raise ApiError("VALIDATION_ERROR", details={"entity_id": "Must be a valid UUID."})
         clauses.append("entity_id = CAST(:entity_id AS uuid)")
         binds["entity_id"] = entity_id
         total_clauses.append("entity_id = CAST(:entity_id AS uuid)")

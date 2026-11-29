@@ -58,7 +58,7 @@ order, with no backtracking. The two CTF bonus flags are separate from the
 levels and are described in section 7.
 
 1. Every team receives the same preconfigured full-stack application with
-   intentionally planted defects (the Papyrus campus notes app: Node.js,
+   intentionally planted defects (the Marina campus notes app: Node.js,
    SQLite, and a browser front end). Your team lead locks one of the two
    provided repository options (A or B) before Level 1 opens. You receive
    the source files through the platform when the levels open.
