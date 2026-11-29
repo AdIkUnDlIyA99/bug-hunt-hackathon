@@ -92,7 +92,7 @@ score-affecting result.
 
 ### 3.3 Atomic participant visibility
 
-Migration `0010_stage_results_publication.sql` adds nullable
+Migration `0011_stage_results_publication.sql` adds nullable
 `app.stages.results_published_at`. No unsafe automatic backfill is performed
 for legacy released stages. Such rows remain hidden until an organizer safely
 re-runs the explicit release path.
@@ -155,7 +155,7 @@ Conflict resolution policy:
    implementations.
 6. Preserve the current main CI workflow: six PostgreSQL-backed backend test shards plus a combined coverage gate; retain the corresponding current main CI/CD pipeline documentation.
 7. Preserve main's `0009_scoring_pipeline.sql`; add the publication schema change as
-   `0010_stage_results_publication.sql`.
+   `0011_stage_results_publication.sql`.
 8. Keep the branch as a normal two-parent merge descendant. No force-push and
    no merge of the PR into main is performed by this remediation step.
 

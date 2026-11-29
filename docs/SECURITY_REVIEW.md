@@ -68,7 +68,7 @@ Suitable for a controlled student event on a private deployment after the P0 ite
 
 ## Merge reconciliation and publication controls
 
-The PR was reconciled against current main while preserving the main-branch admin-managed account lifecycle, latest multi-award-unit scoring, GT flag-row identity, staff password policy, and current main migration history. The publication marker is an additive migration 0010 (0010_stage_results_publication.sql); stale PR copies of prior account migrations are not applied.
+The PR was reconciled against current main while preserving the main-branch admin-managed account lifecycle, latest multi-award-unit scoring, GT flag-row identity, staff password policy, and current main migration history. The publication marker is an additive migration 0011 (0011_stage_results_publication.sql); stale PR copies of prior account migrations are not applied.
 
 Publication is now fail-closed: organizer Evaluate is separate from explicit step-up Release; both API and worker check queued/running/dead scoring jobs, unresolved submissions and required open review items; worker and score-affecting API/worker paths serialize through the stage row lock. Participant-visible result endpoints, team score, leaderboard and per-submission feedback require the committed publication marker in addition to the legacy per-submission flag where relevant. A legacy feedback regression test covers a row with feedback_released=true and results_published_at=NULL. A needs_second_review decision creates a separate review item transactionally and requires an independent reviewer.
 
