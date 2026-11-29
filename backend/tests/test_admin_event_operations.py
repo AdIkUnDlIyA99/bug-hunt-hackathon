@@ -601,9 +601,7 @@ def test_organizer_participant_listing_supports_search_team_filter_and_paginatio
     assert len(base.json()["participants"]) == 1
     assert base.json()["limit"] == 1 and base.json()["offset"] == 0
 
-    filtered = organizer.get(
-        f"/v1/admin/events/{event_id}/participants?search=Person%201&team_id={teams[1]}"
-    )
+    filtered = organizer.get(f"/v1/admin/events/{event_id}/participants?search=Person%201&team_id={teams[1]}")
     assert filtered.status_code == 200, filtered.text
     assert filtered.json()["total"] == 1
     assert filtered.json()["participants"][0]["email"] == "filter-1@example.com"

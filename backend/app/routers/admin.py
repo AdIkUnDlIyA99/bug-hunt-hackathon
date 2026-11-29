@@ -1195,20 +1195,21 @@ def list_participants(
             is None
         ):
             raise ApiError("NOT_FOUND")
-        filters = ["t.event_id = CAST(:e AS uuid)", "u.role = 'participant'"]
-        params: dict[str, object] = {"e": event_id, "limit": limit, "offset": offset}
-        if search:
-            filters.append("(u.name ILIKE :search OR u.email ILIKE :search)")
-            params["search"] = f"%{search.strip()}%"
-        if team_id:
-            filters.append("t.id = CAST(:team AS uuid)")
-            params["team"] = team_id
-        where = " AND ".join(filters)
+        params: dict[str, object] = {
+            "e": event_id,
+            "search": f"%{search.strip()}%" if search else None,
+            "team": team_id,
+            "limit": limit,
+            "offset": offset,
+        }
         total = s.execute(
             text(
                 "SELECT count(DISTINCT u.id) "
                 "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
-                "JOIN app.users u ON u.id = tm.user_id WHERE " + where
+                "JOIN app.users u ON u.id = tm.user_id WHERE "
+                "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
+                "AND (:search IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
+                "AND (:team IS NULL OR t.id = CAST(:team AS uuid))"
             ),
             params,
         ).scalar_one()
@@ -1219,7 +1220,11 @@ def list_participants(
                     "(u.password_hash IS NOT NULL) AS password_set, u.created_at "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.users u ON u.id = tm.user_id "
-                    "WHERE " + where + " ORDER BY lower(u.email), u.id LIMIT :limit OFFSET :offset"
+                    "WHERE "
+                    "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
+                    "AND (:search IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
+                    "AND (:team IS NULL OR t.id = CAST(:team AS uuid)) "
+                    "ORDER BY lower(u.email), u.id LIMIT :limit OFFSET :offset"
                 ),
                 params,
             )
