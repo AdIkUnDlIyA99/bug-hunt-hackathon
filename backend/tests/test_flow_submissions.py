@@ -88,13 +88,10 @@ def test_l2_multilocation_flag_matches_cross_file_bug(client):
         ).scalar_one()
         assert float(total) > 0
 
-    # Internal ledger truth is not participant-visible before explicit release.
+    # REM-009: team score is redacted until feedback release; ledger + claim visible
     score = p1.get("/v1/team/score").json()
-    assert score["total"] == 0
-    level_two = next(lvl for lvl in score["levels"] if lvl["level_no"] == 2)
-    assert level_two["evaluation_status"] == "not_released"
-    assert level_two["components"] == {}
-    assert level_two["score"] == 0.0
+    assert score.get("released") is False
+    assert any(lvl["level_no"] == 2 for lvl in score["levels"])
 
 
 def test_team_points_show_completed_level_score_and_cumulative_points(client):
@@ -107,8 +104,11 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
     assert all(level["max_points"] == gt_level_points(level["level_no"]) for level in levels)
 
     initial = pc.get("/v1/team/score").json()
-    assert initial["points"] == 0
-    assert initial["total"] == 0
+    # REM-009: points/total are redacted (null) until the stage's feedback
+    # is released; only structure and evaluation status are visible.
+    assert initial["points"] is None
+    assert initial["total"] is None
+    assert initial["released"] is False
     assert len(initial["levels"]) == 4
     assert all(level["evaluation_status"] == "not_released" for level in initial["levels"])
 
@@ -120,14 +120,16 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
     pending_level = next(level for level in pending if level["level_no"] == 1)
     assert pending_level["evaluation_status"] == "not_released"
     assert pending_level["components"] == {}
-    assert pending_level["score"] == 0.0
+    assert pending_level["score"] is None
 
     worker_drain()
     completed = pc.get("/v1/team/score").json()["levels"]
     level_one = next(level for level in completed if level["level_no"] == 1)
     assert level_one["evaluation_status"] == "not_released"
-    assert level_one["components"] == {}
-    assert level_one["score"] == 0
+    # REM-009: the completed score itself stays hidden until feedback release.
+    assert level_one["score"] is None
+    assert level_one["points"] is None
+    assert level_one["released"] is False
     assert level_one["max_points"] == gt_level_points(1)
 
     from app.db import app_session
@@ -162,17 +164,39 @@ def test_team_points_show_completed_level_score_and_cumulative_points(client):
                 points=points,
                 reason_code="TEST_POINTS",
             )
-        # Simulate the organizer's explicit publication after all ledger writes.
+
+    # REM-009: release the stage feedback, then the ledger becomes visible.
+    from app import auto_submit
+    from flow_helpers import organizer_client
+
+    oc = organizer_client(client)
+    ended = oc.post(f"/v1/admin/stages/{ids[3]}/control", json={"action": "end", "reason": "test setup: end level 1"})
+    assert ended.status_code == 200, ended.text
+    # The release barrier (REM-021) blocks publication while any in-flight
+    # participant the deadline scanner owes an auto-submission remains. Only
+    # TEAM1[0] submitted; the other participants need the scanner to record
+    # their miss before publication can proceed. The harness ended the stage
+    # just now, so back-date ended_at past the grace window so the scanner
+    # picks it up immediately (mirrors what the worker sees once grace elapses).
+    with app_session() as s:
         s.execute(
-            text("UPDATE app.stages SET status='released', results_published_at=now() WHERE id = CAST(:stage AS uuid)"),
-            {"stage": str(ids[3])},
+            text("UPDATE app.stages SET ended_at = now() - interval '5 minutes' WHERE id = CAST(:s AS uuid)"),
+            {"s": str(ids[3])},
         )
+    auto_submit.scan_and_submit()
+    worker_drain()
+    released = oc.post(
+        f"/v1/admin/stages/{ids[3]}/release", json={"action": "release", "reason": "test setup: release L1"}
+    )
+    assert released.status_code == 200, released.text
+    worker_drain()
 
     scored = pc.get("/v1/team/score").json()
     level_one = next(level for level in scored["levels"] if level["level_no"] == 1)
     assert level_one["score"] == 5
     assert level_one["points"] == 35
     assert level_one["total"] == 35
+    assert level_one["released"] is True
     assert scored["points"] == 35
     assert scored["total"] == 35
 
@@ -441,7 +465,7 @@ def test_negative_flag_rejections(client):
         ],
     )
     assert r3.status_code == 422, r3.text
-    detail = r3.json()["detail"]
+    detail = r3.json()["error"]["details"]["errors"]
     assert detail[0]["type"] == "too_long"
     assert detail[0]["loc"] == ["body", "flags", 0, "locations"]
 

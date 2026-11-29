@@ -229,7 +229,12 @@ export interface ResultEntry {
 export interface ResultsResponse {
   released: boolean
   message?: string
-  total?: number
+  /** Team's rank among ranked teams; present once released (REM-049). */
+  rank?: number | null
+  /** Number of teams on the released board, when the server ships it. */
+  total_teams?: number | null
+  /** Null while unreleased (pre-release payloads carry null totals). */
+  total?: number | null
   by_component?: Record<string, number>
   penalties?: number
   entries?: ResultEntry[]
@@ -350,6 +355,19 @@ export interface SystemHealth {
   environment: string
   runner_enabled: boolean
   ai_assessment_enabled: boolean
+  feature_flags?: Record<string, boolean>
+}
+
+/** REM-036: one row of GET /v1/ops/flags. */
+export interface FeatureFlag {
+  name: string
+  description: string
+  overlay_enabled: boolean | null
+  ceiling_enabled: boolean
+  effective_enabled: boolean
+  reason: string | null
+  changed_at: string | null
+  ceiling_setting: string | null
 }
 
 export interface ExportFile {

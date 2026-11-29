@@ -48,6 +48,32 @@ process is running (`python worker.py`), confirm `/health` returns status ok
 with both databases up, confirm the venue LAN serves the platform and blocks
 the AI services per the participant AI policy, and print the join codes.
 
+## 1a. Pre-event system check on participant devices (REM-073)
+
+The participant side already ships a PreFlightCheck card
+(`frontend/src/pages/participant/PreFlightCheck.tsx`, implemented): it probes
+connectivity (browser online), storage writability (localStorage and IndexedDB
+for workspace drafts), minimum viewport width (warn-only), clock skew versus
+the server's `server_time` from `/v1/state` (warn past 120 s), and WebCrypto
+availability. Results render as PASS / WARN / FAIL with a "safe to enter"
+summary; only hard capability loss (storage/crypto) or being offline is a
+FAIL, and warnings never block entry by themselves.
+
+Operator responsibilities before the event:
+
+- Rehearse this checklist on participant-grade devices and networks (the kind
+  participants will actually bring, on the venue LAN) at least once before
+  T-3, alongside the dry-run readiness item, so the checks pass on devices of
+  the same class as the fleet.
+- Have the fallback procedure documented at the desk for a FAIL or repeated
+  WARN: move the participant to the **unsupported-device table** (a spare
+  laptop or shared machine with a supported browser), or escalate offline
+  (paper fallback / manual receipt per section 7 procedures) if the venue
+  network itself is the problem (TIM-13/TIM-15).
+- A FAIL state (blocked storage, missing WebCrypto, offline) means the
+  participant cannot draft or submit on that device; do not wave it through
+  a timed level - swap the device or browser before the level opens.
+
 ## 2. Reason codes
 
 Stage control requires a reason string on every action and the API rejects

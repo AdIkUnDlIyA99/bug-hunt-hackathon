@@ -11,35 +11,49 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 
 from ..db import app_session
 from ..deps import Principal, get_principal, require_role
 from ..errors import ApiError
+from ..tenancy import require_stage_in_tenant
 
 router = APIRouter(tags=["leaderboard"])
+
+
+def _stage_feedback_released(s, stage_id: str) -> bool:
+    """REM-009: authoritative per-stage feedback release state.
+
+    Feedback release is the evaluator/worker transaction that flips
+    ``app.submissions.feedback_released`` for the whole stage (release_feedback
+    job), so a stage counts as released when at least one submission carries
+    the flag. A stage with no submissions is not released; the results payload
+    stays gated until the release job runs.
+    """
+    return bool(
+        s.execute(
+            text(
+                "SELECT COALESCE(BOOL_OR(feedback_released), false) FROM app.submissions "
+                "WHERE stage_id = CAST(:s AS uuid)"
+            ),
+            {"s": stage_id},
+        ).scalar_one()
+    )
 
 
 @router.get("/leaderboard/{stage_id}")
 def leaderboard(
     stage_id: str,
+    request: Request,
+    response: Response,
     since: int | None = Query(default=None, ge=0),
     p: Principal = Depends(get_principal),
 ):
     with app_session() as s:
-        stage = (
-            s.execute(
-                text(
-                    "SELECT id, event_id, config, status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"
-                ),
-                {"s": stage_id},
-            )
-            .mappings()
-            .first()
-        )
-        if stage is None:
-            raise ApiError("NOT_FOUND")
+        # REM-001: tenant-scoped stage lookup; a foreign/missing stage is a
+        # non-enumerating 404 instead of a cross-tenant read.
+        stage = require_stage_in_tenant(s, stage_id, p.tenant_id)
         # A published board is still event-private. A participant must
         # belong to a team in this exact event and tenant before any snapshot
         # is read. UUID secrecy is not authorization.
@@ -84,8 +98,20 @@ def leaderboard(
         )
     if snap is None:
         return {"visible": True, "snapshot": None, "message": "No results published yet."}
+    # REM-055: conditional polling. The ETag is derived from the snapshot
+    # version (the deterministic sequence written by save_snapshot), so an
+    # unchanged snapshot short-circuits to 304 with an empty body and the
+    # client keeps its cached payload instead of re-downloading it.
+    etag = f'W/"lb-{stage_id}-{snap["version"]}"'
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    # Version-based conditional polling (from main): a client that already has
+    # snapshot version >= the current one gets an empty 304. The two mechanisms
+    # (ETag via If-None-Match, explicit ?since= version) are complementary: a
+    # client that does not cache the payload still gets cheap polling.
     if since is not None and int(snap["version"]) <= since:
-        return Response(status_code=304)
+        return Response(status_code=304, headers={"ETag": etag})
+    response.headers["ETag"] = etag
     return {
         "visible": True,
         "version": snap["version"],
@@ -98,19 +124,12 @@ def leaderboard(
 def my_results(stage_id: str, p: Principal = Depends(get_principal)):
     require_role("participant")(p)
     with app_session() as s:
-        stage = (
-            s.execute(
-                text("SELECT status, event_id, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"),
-                {"s": stage_id},
-            )
-            .mappings()
-            .first()
-        )
-        if stage is None:
-            raise ApiError("NOT_FOUND")
-
+        # REM-001: tenant-scoped stage lookup before any result read.
+        stage = require_stage_in_tenant(s, stage_id, p.tenant_id)
         # Resolve membership inside this stage's event. A user's membership in
-        # a different event must never authorize access to this event's score.
+        # a different event must never authorize access to this event's score,
+        # and a non-member must NOT learn whether the stage exists at all
+        # (return 404 before any release-state signal leaks via RELEASE_BLOCKED).
         team = s.execute(
             text(
                 "SELECT tm.team_id FROM app.team_members tm "
@@ -125,6 +144,14 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
         ).first()
         if team is None:
             raise ApiError("NOT_FOUND")
+        # REM-009: results are score-bearing. Before the stage's feedback is
+        # released they must not be served at all: a 200 with released:false
+        # is a soft gate the client may ignore, so raise RELEASE_BLOCKED.
+        # (Checked AFTER team membership so non-members get a uniform 404
+        # and do not learn the stage's release state.)
+        if not _stage_feedback_released(s, stage_id):
+            # MANUAL-REVALIDATION (REM-062): terminal-state/time semantics need contract tests.
+            raise ApiError("RELEASE_BLOCKED", details={"reason": "Feedback not released for this stage."})
 
         released = stage["status"] in ("released", "final") and stage["results_published_at"] is not None
         if not released:
@@ -145,14 +172,24 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
             .mappings()
             .all()
         )
+        # REM-010: single-pass ledger total. Every row (including penalties)
+        # contributes to ``total`` exactly once; penalty rows are reported as
+        # a separate informational subtotal and are excluded from
+        # by_component so components + penalties always reconcile to total.
         by_component: dict[str, float] = {}
         penalties = 0.0
+        bonuses = 0.0
+        total = 0.0
         items = []
         for r in rows:
             pts = float(r["points"])
+            total += pts
             if r["kind"] == "penalty":
                 penalties += pts
-            by_component[r["component"]] = by_component.get(r["component"], 0.0) + pts
+            else:
+                if r["component"] == "ctf_bonus":
+                    bonuses += pts
+                by_component[r["component"]] = by_component.get(r["component"], 0.0) + pts
             items.append(
                 {
                     "component": r["component"],
@@ -165,11 +202,32 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
                     "received_at": r["received_at"].isoformat() if r["received_at"] else None,
                 }
             )
-        total = sum(by_component.values())
+        # REM-049: own-team rank among released stage totals (count of teams
+        # with a strictly higher ledger total in the same stage, +1). All the
+        # stage's teams count, including teams without ledger rows (their
+        # total is 0), so a penalized team ranks below every zero-score team.
+        rank = (
+            s.execute(
+                text(
+                    "SELECT COUNT(*) FROM ("
+                    "SELECT tm.team_id, COALESCE(SUM(l.points), 0) AS t "
+                    "FROM app.team_members tm "
+                    "JOIN app.stages st ON st.id = CAST(:st AS uuid) AND st.event_id = "
+                    "(SELECT event_id FROM app.teams t2 WHERE t2.id = tm.team_id) "
+                    "LEFT JOIN app.score_ledger_entries l "
+                    "ON l.team_id = tm.team_id AND l.stage_id = CAST(:st AS uuid) "
+                    "GROUP BY tm.team_id HAVING COALESCE(SUM(l.points), 0) > :total"
+                    ") AS higher"
+                ),
+                {"st": stage_id, "total": total},
+            ).scalar_one()
+        ) + 1
     return {
         "released": True,
         "total": round(total, 2),
         "by_component": {k: round(v, 2) for k, v in by_component.items()},
         "penalties": round(penalties, 2),
+        "bonuses": round(bonuses, 2),
+        "rank": int(rank),
         "entries": items,
     }

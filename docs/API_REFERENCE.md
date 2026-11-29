@@ -8,7 +8,7 @@ Base URL: same origin as the SPA, paths under `/v1` (plus the unversioned `GET /
 {"error": {"code": "ROUND_ENDED", "message": "Time is up. ...", "request_id": "a1b2c3...", "details": {}}}
 ```
 
-Codes and HTTP statuses come from the catalog in `backend/app/errors.py`. Known quirk: the catalog messages for `AUTH_RATE_LIMITED` and `SUBMISSION_COOLDOWN` contain a `{n}` placeholder that is NOT interpolated by `api_error_handler`; the real remaining-seconds values are in `details.n` (details keys: `n` for those codes, plus code-specific keys noted below). Likewise `INTERNAL_ERROR` interpolates the request id into the message server-side.
+Codes and HTTP statuses come from the catalog in `backend/app/errors.py`. The catalog messages with a `{n}` placeholder (`AUTH_RATE_LIMITED`, `SUBMISSION_COOLDOWN`) are interpolated server-side from `details.n`, and `details.n` also carries the raw remaining-seconds value (plus the code-specific keys noted below). `INTERNAL_ERROR` interpolates the request id into the message server-side.
 
 Authentication: `Authorization: Bearer <access token>` on everything except the endpoints marked "no auth" below. Roles: `participant`, `reviewer`, `organizer`, `admin`. `require_staff` accepts reviewer/organizer/admin; `require_organizer` accepts organizer/admin. Step-up: sensitive admin routes raise 403 `ADMIN_STEP_UP_REQUIRED` unless `POST /v1/auth/step-up` succeeded within the last 5 minutes for the caller's session (AUTH-09).
 
@@ -22,6 +22,7 @@ Idempotency: `POST /v1/submissions` requires an `Idempotency-Key` header (8..80 
 | GET `/v1/public/rules` | Latest rules document | `{rules: {version, body_markdown, frozen_at, event_name}}` or `{rules: null}` |
 | GET `/health` | Real probes, never fabricated green | 200 `{status:"ok", database_app:"up", database_gt:"up", clock}` or 503 `{status:"degraded", ...}`; a failed probe adds `database_*_error` with the exception class name |
 | GET `/v1/time` | Server clock (unauthenticated) | `{server_time_ms, server_time}` from `clock_timestamp()` |
+| GET `/readyz` | Readiness probe (liveness stays on `/health`): database + schema/migration state | 200 `{status:"ready", checks:{database_app, schema}}` or 503 with the failed check |
 
 ## 2. Auth and account
 
@@ -154,20 +155,25 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 | GET `/v1/admin/disputes` | organizer | `?event_id=&limit=50&offset=0`; limit 1..100, newest first with deterministic ID tiebreak. Returns `{disputes, total, limit, offset}`; the organizer console pages through results with Load more |
 | POST `/v1/admin/disputes/{id}/resolve` | organizer | `{outcome: upheld|rejected, resolution, adjust_points?}`; adjustments must be finite and within the ledger numeric range. Upheld with `adjust_points` appends a `DISPUTE_UPHELD` ledger adjustment (never mutates old entries, DAT-05) and, when the stage is already published, queues a deduplicated public leaderboard refresh (`snapshot_refresh_queued`) |
 | POST `/v1/admin/adjustments` | admin + step-up | `{stage_id, team_id, points (nonzero, +/-10000 max), reason<=1000}` -> `MANUAL` ledger adjustment; stage and team must belong to the same event; when the stage is already published a deduplicated public leaderboard refresh is queued (`snapshot_refresh_queued`); audit scope `scoring` |
+| POST `/v1/admin/submissions/{submission_id}/rescore` | organizer + step-up | 202; re-runs the deterministic evaluator (REM-007 answer-pack slice): `{reason (3..500)}`; requires a decided or ledgered submission and a frozen challenge; audited `scoring.rescore_requested`; returns `{ok, submission_id}` and enqueues the evaluation job. Error: 409 `RESCORE_NOT_AVAILABLE` |
 | GET `/v1/admin/system/health` | organizer | DB probes, job counts by status, oldest queued age, profile, kill switches |
+| GET `/v1/ops/flags` | staff | Runtime feature flags: `{flags:[{name, description, overlay_enabled, ceiling_enabled, effective_enabled, reason, changed_at, ceiling_setting}]}`; effective = runtime overlay AND environment ceiling |
+| POST `/v1/admin/ops/flags/{name}` | admin + step-up | `{enabled: bool, reason: 1..500}` -> flips one runtime kill switch; audited (`ops.flag_changed`); enabling a flag whose environment ceiling denies it returns 422 `FEATURE_FLAG_INVALID` (flips can only disable). Flags: `flag_runner_enabled`, `flag_ai_assessment_enabled`, `flag_auto_submit_enabled`, `flag_submissions_enabled`, `flag_disputes_enabled`, `flag_hidden_tests_enabled`. API processes see a flip within 5 s; the worker on its next cycle |
+| POST `/v1/admin/integrity/scan` | admin + step-up | Anti-collusion scan report `{checks:{same_ip_different_team, duplicate_payload_hash_across_teams, submissions_with_concurrent_sessions}}`; privacy-preserving (hashed IPs, no report contents); audited (`integrity.scan`); reports `no data` where no signal exists |
 
-**Event account policy:** There are no public account-activation or self-service password-reset endpoints. All accounts are created by administrators. Participant registration is event/team-scoped through the admin endpoint above; global `/auth/register` is limited to staff roles and requires an administrator-assigned password plus step-up. Only a participant with an existing team membership and no password can choose an initial password on first sign-in. Mailbox ownership is intentionally not verified for this participant first-password claim; registered participant email addresses must be distributed through a controlled channel. Staff passwords are always administrator-assigned. Unknown emails, passwordless staff accounts and participants without team membership receive the same generic invalid-credentials response as incorrect passwords. No invite tokens, activation links, account lifecycle status or public reset tokens are used. Migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql` and `0008_drop_team_status.sql` remove the legacy token stores, account lifecycle column and obsolete team status column. Participant registration, team creation, team moves/removal and password reset are admin-only and require step-up confirmation. Passwords are delivered in person or through an organization-approved authenticated one-to-one channel, never by email or public/team/event chat. The Setup & scoring page also exposes stage and team creation, configuration revision history/editing, event-scoped time adjustment, and admin-only step-up score adjustments.
+**Event account policy:** There are no public account-activation or self-service password-reset endpoints. All accounts are created by administrators. Participant registration is event/team-scoped through the admin endpoint above; global `/auth/register` is limited to staff roles and requires an administrator-assigned password plus step-up. Only a participant with an existing team membership and no password can choose an initial password on first sign-in. Mailbox ownership is intentionally not verified for this participant first-password claim; registered participant email addresses must be distributed through a controlled channel. Staff passwords are always administrator-assigned. Unknown emails, passwordless staff accounts and participants without team membership receive the same generic invalid-credentials response as incorrect passwords. No invite tokens, activation links, account lifecycle status or public reset tokens are used. Migrations `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql` and `0008_drop_team_status.sql` remove the old token stores, the account lifecycle column and the obsolete team status column. Participant registration, team creation, team moves/removal and password reset are admin-only and require step-up confirmation. Passwords are delivered in person or through an organization-approved authenticated one-to-one channel, never by email or public/team/event chat. The Setup & scoring page also exposes stage and team creation, configuration revision history/editing, event-scoped time adjustment, and admin-only step-up score adjustments. (REM-004's stricter no-claim proposal was superseded by this owner-chosen policy, PR 59/60 lineage.)
 
 ## 9. Error codes (catalog)
 
 The API uses the following stable response codes:
 
 - Authentication: `AUTH_INVALID_CREDENTIALS` (401), `AUTH_TOKEN_EXPIRED` (401), `AUTH_SESSION_REVOKED` (401), `AUTH_RATE_LIMITED` (429), `AUTH_FORBIDDEN` (403), `ADMIN_STEP_UP_REQUIRED` (403), `RULES_NOT_ACCEPTED` (403).
-- Round and submission lifecycle: `ROUND_NOT_ACTIVE` (409), `ROUND_PAUSED` (409), `ROUND_ENDED` (409), `SUBMISSION_INVALID` (422), `SUBMISSION_CAP_REACHED` (429), `SUBMISSION_COOLDOWN` (429), `IDEMPOTENCY_CONFLICT` (409), `DRAFT_VERSION_CONFLICT` (412), `NOT_FOUND` (404), `VALIDATION_ERROR` (422).
+- Round and submission lifecycle: `ROUND_NOT_ACTIVE` (409), `ROUND_PAUSED` (409), `ROUND_ENDED` (409), `SUBMISSION_INVALID` (422), `SUBMISSION_CAP_REACHED` (429), `SUBMISSION_COOLDOWN` (429), `IDEMPOTENCY_CONFLICT` (409), `DRAFT_VERSION_CONFLICT` (412), `NOT_FOUND` (404), `VALIDATION_ERROR` (422), `RELEASE_BLOCKED` (409), `REASON_REQUIRED` (422), `RESCORE_NOT_AVAILABLE` (409), `FINALIZE_BLOCKED` (409), `CLIENT_VERSION_UNSUPPORTED` (426), `AUDIT_CHAIN_BROKEN` (409).
 - Repository and level flow: `REPO_ALREADY_LOCKED` (409), `REPO_NOT_LOCKED` (409), `LEVEL_NOT_OPEN` (409), `TEAM_GATE_BLOCKED` (409), `LEVEL_ALREADY_SUBMITTED` (409), `TEAM_FULL` (409).
 - Artifact and location input: `ARTIFACT_INVALID` (422), `ARTIFACT_REQUIRED` (422), `LOCATION_INVALID` (422), `FILE_NOT_FOUND` (404), `PATH_INVALID` (400).
-- Runner and service: `RUN_RATE_LIMITED` (429), `RUN_LANGUAGE_UNSUPPORTED` (422), `RUNNER_UNAVAILABLE` (503), `KEY_NOT_AVAILABLE` (425), `SERVICE_DEGRADED` (503).
+- Runner and service: `RUN_RATE_LIMITED` (429), `RUN_LANGUAGE_UNSUPPORTED` (422), `RUNNER_UNAVAILABLE` (503), `KEY_NOT_AVAILABLE` (425), `SERVICE_DEGRADED` (503), `HIDDEN_TESTS_UNAVAILABLE` (501).
 - Ground-truth and flags: `GROUND_TRUTH_LOCKED` (409), `FLAG_INVALID` (422), `FLAG_ALREADY_SUBMITTED` (409).
+- Feature flags and kill switches: `FEATURE_FLAG_INVALID` (422), `SUBMISSIONS_DISABLED` (503), `DISPUTES_DISABLED` (503).
 - Internal: `INTERNAL_ERROR` (500).
 
 The four-level flow codes above are raised by the corresponding server-side repository, gate, submit, and artifact validations. `RUNNER_UNAVAILABLE` is raised by the disabled runner endpoints; `SERVICE_DEGRADED` is raised by artifact-storage failure handling. `RUN_RATE_LIMITED`, `RUN_LANGUAGE_UNSUPPORTED`, `KEY_NOT_AVAILABLE`, `FLAG_INVALID`, and `FLAG_ALREADY_SUBMITTED` remain compatibility codes not raised by current routes. CTF flag submissions use the generic submission path and return the ordinary submission receipt; invalid/duplicate outcomes are represented in evaluator state and remain hidden until publication.
@@ -189,6 +195,7 @@ admin boundary.
 | GET `/v1/levels/{n}/workspace` | participant | Enters the execution node: gate enforced server-side, pointer explain->exec, file list, editable flag, draft |
 | GET/PUT `/v1/levels/{n}/draft` | participant | Versioned server draft per level; PUT rejected once the level is submitted |
 | POST `/v1/levels/{n}/submit` | participant | 202 receipt; ordered transaction identical to the v1 flow (idempotency reservation, stage lock, one clock read, gate re-check, payload validation, artifact binding, pointer advance in ONE transaction) |
+| POST `/v1/levels/{n}/tests/run` | participant | REM-043: optional hidden functional test run. Requires `HIDDEN_TEST_RUNNER_PATH` AND the runtime `flag_hidden_tests_enabled` kill switch; 501 `HIDDEN_TESTS_UNAVAILABLE` when unavailable, disabled or timed out, with the manual two-person recording protocol as the fallback. Audited (`tests.hidden_run`); per-run output capped, never raw GT |
 | GET `/v1/progress` | participant | Pointer, per-level statuses, teammates, repo choice, live gates |
 | GET `/v1/team` | auth | Team, members with lead badge, per-level statuses, locked option |
 | POST `/v1/team/repo-lock` | participant (lead only) | `{option, confirm:true}` + `Idempotency-Key`; 403 non-lead, 409 `REPO_ALREADY_LOCKED` on conflicting choice, idempotent replay |
@@ -215,6 +222,27 @@ table; evaluation runs through the `evaluate_level_submission` job and the
 same append-only ledger. The v1 `/v1/submissions` surface is unchanged and
 the single-stage endpoints ignore `kind='level'` stages explicitly.
 
+## REM-052: Drift status (2026-11-28)
+
+Runtime behavior that has drifted from earlier reference material, recorded
+here so integrators use the current shapes (REM-052):
+
+- `GET /v1/team/score` returns `{released: bool, ...}` where the top-level
+  `total`/`points` (and per-level `total`/`points`/`score`) are nullable:
+  they are `null` until the corresponding stage's feedback is released
+  (REM-009 redaction), not zero.
+- The review queue, announcements, and several admin lists (events,
+  participants, audit entries, disputes) now return
+  `{items..., next_cursor, total}` cursor-paginated envelopes instead of
+  plain arrays.
+- `GET /v1/results/{stage_id}` includes `rank` (REM-049: own-team rank among
+  released stage totals).
+- `/v1/state`, `/v1/config` and the leaderboard support ETag/`If-None-Match`
+  conditional requests: an unchanged payload short-circuits to `304` with an
+  empty body (REM-055).
+- A minimum-client-version gate exists at app startup: requests carrying a
+  `X-Client-Version` header below `minimum_client_version` (config) are
+  rejected before routing (REM-075).
 
 The publication marker is added by `0011_stage_results_publication.sql`. Do not backfill legacy released stages from `feedback_released`; the prior release path could expose incomplete results. Participants remain hidden until an explicit release succeeds and the worker commits `results_published_at`.
 
