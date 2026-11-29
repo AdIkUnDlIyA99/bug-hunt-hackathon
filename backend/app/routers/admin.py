@@ -1208,8 +1208,8 @@ def list_participants(
                 "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                 "JOIN app.users u ON u.id = tm.user_id WHERE "
                 "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
-                "AND (:search IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
-                "AND (:team IS NULL OR t.id = CAST(:team AS uuid))"
+                "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
+                "AND (CAST(:team AS uuid) IS NULL OR t.id = CAST(:team AS uuid))"
             ),
             params,
         ).scalar_one()
@@ -1222,8 +1222,8 @@ def list_participants(
                     "JOIN app.users u ON u.id = tm.user_id "
                     "WHERE "
                     "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
-                    "AND (:search IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
-                    "AND (:team IS NULL OR t.id = CAST(:team AS uuid)) "
+                    "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search OR u.email ILIKE :search) "
+                    "AND (CAST(:team AS uuid) IS NULL OR t.id = CAST(:team AS uuid)) "
                     "ORDER BY lower(u.email), u.id LIMIT :limit OFFSET :offset"
                 ),
                 params,
