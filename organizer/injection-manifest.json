@@ -257,12 +257,8 @@
           1.0
         ],
         [
-          "plural",
-          0.6
-        ],
-        [
-          "query parameter",
-          0.5
+          "plural parameter",
+          0.8
         ]
       ],
       "tc": {
@@ -312,20 +308,16 @@
       ],
       "aliases": [
         [
-          "tag_id",
+          "req.params.tag_id",
           1.0
         ],
         [
-          "tagid",
-          1.0
+          "tag id mismatch",
+          0.8
         ],
         [
-          "params",
-          0.6
-        ],
-        [
-          "404",
-          0.5
+          "tag param",
+          0.8
         ]
       ],
       "tc": {
@@ -384,11 +376,7 @@
         ],
         [
           "query box",
-          0.6
-        ],
-        [
-          "search parameter",
-          0.5
+          0.8
         ]
       ],
       "tc": {
@@ -457,10 +445,6 @@
         [
           "title sort",
           0.6
-        ],
-        [
-          "order by",
-          0.5
         ]
       ],
       "tc": {
@@ -525,24 +509,16 @@
       ],
       "aliases": [
         [
-          "mount",
+          "router mount path",
           1.0
         ],
         [
-          "bookmark",
+          "bookmarks plural",
           0.8
         ],
         [
-          "404",
-          0.6
-        ],
-        [
-          "router path",
+          "api bookmark",
           0.8
-        ],
-        [
-          "plural",
-          0.5
         ]
       ],
       "tc": {
@@ -605,10 +581,6 @@
           1.0
         ],
         [
-          "casing",
-          0.8
-        ],
-        [
           "serializer",
           0.8
         ],
@@ -659,15 +631,11 @@
       ],
       "aliases": [
         [
-          "put",
-          1.0
-        ],
-        [
           "unbookmark",
           1.0
         ],
         [
-          "method",
+          "wrong method",
           0.8
         ],
         [
@@ -717,24 +685,16 @@
       ],
       "aliases": [
         [
-          "queryselector",
-          1.0
-        ],
-        [
-          "selector",
-          1.0
-        ],
-        [
-          "class",
-          0.6
-        ],
-        [
           "search-go",
           1.0
         ],
         [
-          "id",
-          0.5
+          "queryselector",
+          1.0
+        ],
+        [
+          "class selector",
+          0.8
         ]
       ],
       "tc": {
@@ -798,10 +758,6 @@
         [
           "unique constraint",
           0.8
-        ],
-        [
-          "500",
-          0.6
         ]
       ],
       "tc": {
@@ -895,10 +851,6 @@
         [
           "session author",
           0.8
-        ],
-        [
-          "mine",
-          0.5
         ]
       ],
       "hidden_test_body": "\nconst { cookie, user } = await registerUser(app);\nconst created = await app.call(\"POST\", \"/api/notes\", { cookie, body: { title: \"Authored\", body: \"b\", subject: \"networks\" } });\nassert.equal(created.status, 201);\nassert.equal(created.body.note.author_id, user.id, \"the created note carries the caller's id\");\nconst mine = await app.call(\"GET\", \"/api/notes/mine\", { cookie });\nassert.ok(mine.body.notes.some((n) => n.id === created.body.note.id), \"a created note must appear in its author's list\");\n",
@@ -978,7 +930,7 @@
           1.0
         ],
         [
-          "label",
+          "returns the label",
           0.8
         ],
         [
@@ -1421,16 +1373,8 @@
           1.0
         ],
         [
-          "client side",
-          0.8
-        ],
-        [
           "requireadmin",
           1.0
-        ],
-        [
-          "cookie",
-          0.6
         ],
         [
           "broken access control",
@@ -1608,16 +1552,8 @@
           1.0
         ],
         [
-          "stats",
-          0.8
-        ],
-        [
           "campus total",
           0.8
-        ],
-        [
-          "profile count",
-          0.6
         ]
       ],
       "hidden_test_body": "\nconst { cookie } = await registerUser(app);\nconst prof = await app.call(\"GET\", \"/api/profile\", { cookie });\nassert.equal(prof.status, 200);\nassert.equal(prof.body.profile.stats.notes_total, 0, \"a fresh account owns no notes, not the campus total\");\n",
@@ -1688,20 +1624,12 @@
           1.0
         ],
         [
-          "sqlite",
+          "constraint failed",
           1.0
-        ],
-        [
-          "500",
-          0.8
         ],
         [
           "note_id_invalid",
           0.8
-        ],
-        [
-          "leak",
-          0.6
         ]
       ],
       "hidden_test_body": "\nconst { cookie } = await registerUser(app);\nconst res = await app.call(\"POST\", \"/api/comments\", { cookie, body: { note_id: \"abc\", body: \"hi\" } });\nassert.equal(res.status, 400, `expected 400 for a non-numeric note id, got ${res.status}`);\nconst flat = JSON.stringify(res.body).toLowerCase();\nassert.ok(!flat.includes(\"constraint\") && !flat.includes(\"sqlite\"), \"no driver text in the response\");\n",

@@ -1,5 +1,6 @@
 """Offline helper: read the length-prefixed LSB payload from campus.png."""
 from PIL import Image
+
 img = Image.open("campus.png")
 bits = []
 for y in range(img.height):

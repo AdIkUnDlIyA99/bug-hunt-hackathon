@@ -382,7 +382,7 @@ def test_paused_stage_rejects_submissions_and_resume_reaccepts(client):
         json={
             "kind": "bug_report",
             "challenge_id": pc.get("/v1/assignments").json()["assignments"][0]["challenge_id"],
-            "file_path": "db.js",
+            "file_path": "http/routes/notes.js",
             "line_start": 57,
             "line_end": 60,
             "category": "data_handling",
@@ -403,7 +403,7 @@ def test_paused_stage_rejects_submissions_and_resume_reaccepts(client):
         json={
             "kind": "bug_report",
             "challenge_id": pc.get("/v1/assignments").json()["assignments"][0]["challenge_id"],
-            "file_path": "db.js",
+            "file_path": "http/routes/notes.js",
             "line_start": 57,
             "line_end": 60,
             "category": "data_handling",

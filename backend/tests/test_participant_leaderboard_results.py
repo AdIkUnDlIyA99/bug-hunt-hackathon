@@ -122,7 +122,7 @@ def _insert_submission(
                 "line_end, category, received_at, feedback_released, matched_bug_code, points_visible) VALUES "
                 "(CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), CAST(:stage AS uuid), "
                 "CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), 'bug_report', :key, "
-                "CAST(:payload AS jsonb), :hash, :status, :receipt, :title, 'db.js', 1, 3, 'logic', :received, "
+                "CAST(:payload AS jsonb), :hash, :status, :receipt, :title, 'config/env.js', 1, 3, 'logic', :received, "
                 ":released, :matched, :points)"
             ),
             {

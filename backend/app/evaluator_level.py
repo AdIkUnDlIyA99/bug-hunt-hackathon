@@ -184,7 +184,11 @@ def evaluate_level_submission(payload: dict) -> None:
                 continue
             locations = flag.get("locations") or []
             report_text = f"{flag.get('description') or ''} {flag.get('evidence') or ''}"
-            if level_no >= 2 and len(locations) > 1:
+            if level_no >= 2:
+                # Level 2 always routes through decide_multi, even for a single
+                # location: location_coverage is the anti-symptom gate, and a
+                # one-location report must never auto-accept a chain award
+                # (expansion spec 5.1). decide_multi handles 1..N locations.
                 decision = decide_multi(
                     locations,
                     report_text,

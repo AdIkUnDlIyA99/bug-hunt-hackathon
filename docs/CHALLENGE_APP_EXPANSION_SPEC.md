@@ -1,4 +1,13 @@
 Status: draft expansion specification, created 2026-11-29. All durations, sizes and
+
+> Implementation deviations (2026-11-28, recorded in
+> docs/KNOWN_GAPS_AND_OWNER_DECISIONS.md and organizer/answer-key.md): (1)
+> `agent/` and `REPAIR_SET.md` are delivered through the level-gated Level 3
+> brief instead of the participant tree (the repo routes gate by level number
+> only); (2) the v1 FLAG-2 artifact is banned by the leakage rules and
+> replaced by the side quest pack; (3) `organizer/answer-key.md` replaces the
+> old in-tree `ORGANIZER_ANSWER_KEY.md`; (4) BUG-21 keeps the route passing
+> the caller id (the drafted route variant 500s on named-parameter binding).
 calibration targets in this document are design targets and are UNVERIFIED until a
 timed playtest is run.
 

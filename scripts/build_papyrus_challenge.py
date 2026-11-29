@@ -87,7 +87,7 @@ test("{hidden_id}: {title}", async () => {{
 }});
 """
 
-LINT_TOKENS = ["BUG-", "FLAG{", "answer key", "answer-key", "ground truth", "decoy patch", "root-cause"]
+LINT_TOKENS = ["BUG-", "FLAG{", "answer key", "answer-key", "ground truth", "decoy patch", "root cause", "root-cause"]
 # Award-unit codes and flag markers are uppercase; check them case-sensitively
 # so dependency names like the `debug` package do not trip the lint.
 LINT_CASE_SENSITIVE = {"BUG-", "FLAG{"}
@@ -119,6 +119,12 @@ def copy_tree() -> None:
         OUTPUT,
         ignore=shutil.ignore_patterns("node_modules", "data", "*.log"),
     )
+    # Level 3-only workspace materials. The repo routes gate by level number,
+    # so anything shipped in the participant tree is readable from Level 1;
+    # these are delivered through the level-gated Level 3 brief instead
+    # (organizer/l3-workspace-brief.md -> seed LEVEL_EXPLAIN_MD[3]).
+    shutil.rmtree(OUTPUT / "agent", ignore_errors=True)
+    (OUTPUT / "REPAIR_SET.md").unlink(missing_ok=True)
     # The generated tree gets its own dependency install so every gate (and
     # every hidden test run) exercises real code, never module-not-found.
     proc = run(["npm", "ci", "--no-audit", "--no-fund"], cwd=OUTPUT, check=False)
@@ -148,6 +154,7 @@ def apply_patches(manifest: dict) -> list[dict]:
 def generate_level1_files(manifest: dict) -> None:
     cases = OUTPUT / "test" / "cases" / "level1"
     cases.mkdir(parents=True, exist_ok=True)
+    (OUTPUT / "hints").mkdir(parents=True, exist_ok=True)
     hints = [HINTS_HEADER]
     for entry in manifest["entries"]:
         if entry["level"] != 1 or not entry.get("tc"):
@@ -162,18 +169,34 @@ def generate_level1_files(manifest: dict) -> None:
     (OUTPUT / "hints" / "L1_HINTS.md").write_text("\n".join(hints) + "\n", encoding="utf-8")
 
     repair = [entry for entry in manifest["entries"] if entry.get("repair_set")]
-    lines = [
-        "# Repair set R",
+    rules = (REFERENCE / "agent" / "AGENT_RULES.md").read_text(encoding="utf-8")
+    prompt = (REFERENCE / "agent" / "PROMPT_TEMPLATE.md").read_text(encoding="utf-8")
+    draft = (REFERENCE / "agent" / "DRAFT_NOTES.md").read_text(encoding="utf-8")
+    brief = [
+        "# Level 3 workspace brief",
         "",
-        "Fix these ten tickets in the editable workspace. Verify every change",
-        "against the documented behaviour (README.md, docs/API.md) before you",
-        "submit. The side quest pack is optional, is not part of this repository,",
-        "and awards capped bonus points.",
+        "Fix the following tickets in your editable workspace. Verify every change against",
+        "the documented behaviour (README.md, docs/API.md) before you submit. The side quest",
+        "pack is optional, is not part of this repository, and awards capped bonus points.",
+        "",
+        "## Repair set R",
         "",
     ]
     for entry in repair:
-        lines.append(f"- {entry['ticket']} - {entry['participant_title']} ({entry['points']} points)")
-    (OUTPUT / "REPAIR_SET.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        brief.append(f"- {entry['ticket']} - {entry['participant_title']} ({entry['points']} points)")
+    brief += [
+        "",
+        "## Agent rules",
+        "",
+        rules,
+        "## Agent prompt template",
+        "",
+        prompt,
+        "## Draft notes from the previous engineer",
+        "",
+        draft,
+    ]
+    (ORGANIZER / "l3-workspace-brief.md").write_text("\n".join(brief) + "\n", encoding="utf-8")
 
 
 def leakage_lint() -> None:
@@ -188,9 +211,23 @@ def leakage_lint() -> None:
             leaked = token in text if token in LINT_CASE_SENSITIVE else token in text.lower()
             if leaked:
                 hits.append(f"{path.relative_to(OUTPUT)}: contains {token!r}")
-    for banned in ["ORGANIZER_ANSWER_KEY.md", "answer-key.md"]:
+    for banned in ["ORGANIZER_ANSWER_KEY.md", "answer-key.md", "REPAIR_SET.md", "agent"]:
         if (OUTPUT / banned).exists():
             hits.append(f"{banned} must not exist in the participant tree")
+    # Structural prose scan: a 12-word window from the start of every
+    # restricted prose field must not appear in any participant file.
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    participant_texts = [
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in OUTPUT.rglob("*")
+        if path.is_file() and not any(part in LINT_SKIP_DIRS for part in path.parts)
+    ]
+    for entry in manifest["entries"]:
+        for field in ("explanation", "reproduction", "fix_guidance"):
+            prose = " ".join(str(entry.get(field, "")).split()).lower()
+            window = " ".join(prose.split()[:12])
+            if window and any(window in text.lower() for text in participant_texts):
+                hits.append(f"{entry['ticket']}: restricted {field} prose leaked into the participant tree")
     if hits:
         fail("leakage lint:\n" + "\n".join(hits))
 
@@ -498,6 +535,7 @@ def build_sidequests() -> list[dict]:
     (pack / "decode_lsb.py").write_text(
         '"""Offline helper: read the length-prefixed LSB payload from campus.png."""\n'
         "from PIL import Image\n"
+        "\n"
         'img = Image.open("campus.png")\n'
         "bits = []\n"
         "for y in range(img.height):\n"
@@ -533,9 +571,42 @@ def write_flag_manifest(flags: list[dict]) -> None:
         }
         for f in flags
     ]
+    # Restricted plaintext manifest: seed derives the runtime HMAC itself, so
+    # side quest verification works under any deployment JWT_SECRET (same
+    # semantics as the FLAG-1 plaintext tuple). RESTRICTED storage, like the
+    # answer key.
+    (ORGANIZER / "sidequest-plaintext.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "note": "RESTRICTED: plaintext side quest codes for seeding; never ships to participants.",
+                "flags": [
+                    {
+                        "flag_key": f["flag_key"],
+                        "plaintext": f["plaintext"],
+                        "points": f["points"],
+                        "max_awards": f["max_awards"],
+                        "position_label": f["position_label"],
+                    }
+                    for f in flags
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     (ORGANIZER / "sidequest-flags.json").write_text(
         json.dumps(
-            {"version": 1, "note": "HMAC hashes only; plaintext lives in answer-key.md", "flags": data}, indent=2
+            {
+                "version": 1,
+                "note": "HMAC hashes only; plaintext lives in answer-key.md. secret_fingerprint pins the hashes to the build-time JWT_SECRET (sha256, first 16 hex) so a deployment secret change fails the seed loudly instead of silently rejecting every side quest code.",
+                "secret_fingerprint": hashlib.sha256(
+                    os.environ.get("JWT_SECRET", "dev-only-insecure-secret-replace-me").encode()
+                ).hexdigest()[:16],
+                "flags": data,
+            },
+            indent=2,
         )
         + "\n",
         encoding="utf-8",

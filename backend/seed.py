@@ -51,7 +51,18 @@ def _load_participant_files() -> list[str]:
         raise SystemExit(
             "challenge-app/PARTICIPANT_FILES.json is missing; run python scripts/build_papyrus_challenge.py first"
         )
-    return list(json.loads(manifest.read_text())["files"])
+    files = list(json.loads(manifest.read_text())["files"])
+    for rel in files:
+        # Defense in depth: the list is a build artifact, but never trust it
+        # with traversal, absolute paths, or organizer-only file names.
+        if rel.startswith("/") or ".." in Path(rel).parts or "\\" in rel:
+            raise SystemExit(f"unsafe participant file entry: {rel!r}")
+        resolved = (CHALLENGE_DIR / rel).resolve()
+        if not resolved.is_relative_to(CHALLENGE_DIR.resolve()):
+            raise SystemExit(f"participant file escapes the tree: {rel!r}")
+        if Path(rel).name.lower() in {"answer-key.md", "organizer_answer_key.md"}:
+            raise SystemExit(f"restricted file in participant list: {rel!r}")
+    return files
 
 
 PARTICIPANT_FILES = _load_participant_files()
@@ -129,6 +140,7 @@ def _load_manifest_bugs() -> list[dict]:
         bugs.append(
             {
                 "code": b["code"],
+                "ticket": b["ticket"],
                 "level": int(b["level"]),
                 "title": b["title"],
                 "severity": b["severity"],
@@ -152,6 +164,18 @@ def _load_manifest_bugs() -> list[dict]:
     return bugs
 
 
+def _level3_workspace_brief() -> str:
+    """The repair set, agent rules, prompt template and handoff draft are
+    Level 3-only material. The repo file routes gate by level number, so they
+    must not ship inside the participant tree; the builder publishes them as
+    organizer/l3-workspace-brief.md and this brief embeds them here, where the
+    levels API serves them only for level 3."""
+    brief = ORGANIZER_DIR / "l3-workspace-brief.md"
+    if not brief.exists():
+        return ""
+    return "\n\n---\n\n" + brief.read_text(encoding="utf-8")
+
+
 def _load_sidequest_flags() -> list[dict]:
     """Side quest flags arrive HMAC-hashed only; plaintext stays in the
     organizer answer key (restricted storage)."""
@@ -160,11 +184,20 @@ def _load_sidequest_flags() -> list[dict]:
         raise SystemExit(
             "organizer/sidequest-flags.json is missing; run python scripts/build_papyrus_challenge.py first"
         )
-    data = json.loads(path.read_text())
+    # Seeding derives the HMAC from plaintext at runtime (organizer-restricted
+    # storage), so side quest verification matches whatever JWT_SECRET the
+    # deployment runs under. organizer/sidequest-flags.json keeps the baked
+    # hashes plus a secret fingerprint for ops verification only.
+    plaintext_path = ORGANIZER_DIR / "sidequest-plaintext.json"
+    if not plaintext_path.exists():
+        raise SystemExit(
+            "organizer/sidequest-plaintext.json is missing; run python scripts/build_papyrus_challenge.py first"
+        )
+    data = json.loads(plaintext_path.read_text())
     return [
         {
             "flag_key": f["flag_key"],
-            "code_hash": f["code_hash"],
+            "plaintext": f["plaintext"],
             "points": int(f["points"]),
             "max_awards": int(f["max_awards"]),
             "position_label": f["position_label"],
@@ -386,10 +419,10 @@ LEVEL_EXPLAIN_MD = {
         "visible failure is not enough."
     ),
     3: (
-        "Fix the ten tickets in REPAIR_SET.md in your editable workspace. You may use the provided "
-        "coding agent and its rules (agent/AGENT_RULES.md). Verify every change against the "
-        "documented behaviour before you submit. The side quest pack is optional, is not part of "
-        "this repository, and awards capped bonus points through the flag-code endpoint."
+        "Fix the ten repair tickets in your editable workspace. You may use a coding agent "
+        "under the rules in the workspace brief below. Verify every change against the "
+        "documented behaviour before you submit. The side quest pack is optional, is not part "
+        "of this repository, and awards capped bonus points through the flag-code endpoint." + _level3_workspace_brief()
     ),
     4: (
         "Your Level 3 repairs are frozen. Add a regression test for each repaired ticket under "
@@ -980,13 +1013,13 @@ def _seed_ground_truth(gt_session_, challenge_id: str, base_dir: Path, bugs: lis
             )
     for flag in flags:
         if isinstance(flag, dict):
-            flag_key, code_hash, points, max_awards, note = (
+            flag_key, points, max_awards, note = (
                 flag["flag_key"],
-                flag["code_hash"],
                 flag["points"],
                 flag["max_awards"],
                 flag["position_label"],
             )
+            code_hash = security.flag_code_hash(flag["plaintext"])
         else:
             flag_key, plaintext, points, max_awards, note = flag
             code_hash = security.flag_code_hash(plaintext)

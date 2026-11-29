@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "note": "HMAC hashes only; plaintext lives in answer-key.md",
+  "note": "HMAC hashes only; plaintext lives in answer-key.md. secret_fingerprint pins the hashes to the build-time JWT_SECRET (sha256, first 16 hex) so a deployment secret change fails the seed loudly instead of silently rejecting every side quest code.",
+  "secret_fingerprint": "9fc025743d77cf6d",
   "flags": [
     {
       "flag_key": "SQ-1",

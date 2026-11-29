@@ -161,12 +161,8 @@
           1.0
         ],
         [
-          "plural",
-          0.6
-        ],
-        [
-          "query parameter",
-          0.5
+          "plural parameter",
+          0.8
         ]
       ],
       "locations": [
@@ -195,20 +191,16 @@
       "explanation": "The GET handler of /api/tags/:tagId/notes reads req.params.tag_id, a key the route never defines, so getTag() receives undefined and the endpoint answers 404 for every real tag.",
       "aliases": [
         [
-          "tag_id",
+          "req.params.tag_id",
           1.0
         ],
         [
-          "tagid",
-          1.0
+          "tag id mismatch",
+          0.8
         ],
         [
-          "params",
-          0.6
-        ],
-        [
-          "404",
-          0.5
+          "tag param",
+          0.8
         ]
       ],
       "locations": [
@@ -246,11 +238,7 @@
         ],
         [
           "query box",
-          0.6
-        ],
-        [
-          "search parameter",
-          0.5
+          0.8
         ]
       ],
       "locations": [
@@ -293,10 +281,6 @@
         [
           "title sort",
           0.6
-        ],
-        [
-          "order by",
-          0.5
         ]
       ],
       "locations": [
@@ -325,24 +309,16 @@
       "explanation": "server.js mounts the bookmarks router at /api/bookmark (singular) while the client and docs/API.md call /api/bookmarks, so every bookmark action falls through to the 404 handler.",
       "aliases": [
         [
-          "mount",
+          "router mount path",
           1.0
         ],
         [
-          "bookmark",
+          "bookmarks plural",
           0.8
         ],
         [
-          "404",
-          0.6
-        ],
-        [
-          "router path",
+          "api bookmark",
           0.8
-        ],
-        [
-          "plural",
-          0.5
         ]
       ],
       "locations": [
@@ -379,10 +355,6 @@
           1.0
         ],
         [
-          "casing",
-          0.8
-        ],
-        [
           "serializer",
           0.8
         ],
@@ -417,15 +389,11 @@
       "explanation": "public/modules/bookmarks.js advertises the unbookmark call as PUT against the POST-only bookmark slice, so removing from the bookmarks page answers 404 and the row stays.",
       "aliases": [
         [
-          "put",
-          1.0
-        ],
-        [
           "unbookmark",
           1.0
         ],
         [
-          "method",
+          "wrong method",
           0.8
         ],
         [
@@ -459,24 +427,16 @@
       "explanation": "public/modules/search.js looks the trigger up with the class selector .search-go while public/index.html only defines the id search-go, so the click handler never attaches.",
       "aliases": [
         [
-          "queryselector",
-          1.0
-        ],
-        [
-          "selector",
-          1.0
-        ],
-        [
-          "class",
-          0.6
-        ],
-        [
           "search-go",
           1.0
         ],
         [
-          "id",
-          0.5
+          "queryselector",
+          1.0
+        ],
+        [
+          "class selector",
+          0.8
         ]
       ],
       "locations": [
@@ -519,10 +479,6 @@
         [
           "unique constraint",
           0.8
-        ],
-        [
-          "500",
-          0.6
         ]
       ],
       "locations": [
@@ -565,10 +521,6 @@
         [
           "session author",
           0.8
-        ],
-        [
-          "mine",
-          0.5
         ]
       ],
       "locations": [
@@ -625,7 +577,7 @@
           1.0
         ],
         [
-          "label",
+          "returns the label",
           0.8
         ],
         [
@@ -943,16 +895,8 @@
           1.0
         ],
         [
-          "client side",
-          0.8
-        ],
-        [
           "requireadmin",
           1.0
-        ],
-        [
-          "cookie",
-          0.6
         ],
         [
           "broken access control",
@@ -1079,16 +1023,8 @@
           1.0
         ],
         [
-          "stats",
-          0.8
-        ],
-        [
           "campus total",
           0.8
-        ],
-        [
-          "profile count",
-          0.6
         ]
       ],
       "locations": [
@@ -1141,20 +1077,12 @@
           1.0
         ],
         [
-          "sqlite",
+          "constraint failed",
           1.0
-        ],
-        [
-          "500",
-          0.8
         ],
         [
           "note_id_invalid",
           0.8
-        ],
-        [
-          "leak",
-          0.6
         ]
       ],
       "locations": [

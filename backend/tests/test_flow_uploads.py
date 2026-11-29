@@ -118,8 +118,8 @@ def test_upload_rejects_oversized_file(client):
 
 def test_diff_upload_and_submit_binds_artifact(client):
     pc = _team_at_level3(client)
-    diff = b"""--- a/routes/notes.js
-+++ b/routes/notes.js
+    diff = b"""--- a/http/routes/notes.js
++++ b/http/routes/notes.js
 @@ -40,7 +40,7 @@
 -    db.q.deleteNote.run(note.author_id)
 +    db.q.deleteNote.run(note.id)
@@ -163,7 +163,7 @@ def test_computed_diff_submission_from_draft(client):
     # save an edited file into the server draft
     files = pc.get("/v1/repo/tree", params={"level": 3}).json()["files"]
     target = next(f for f in files if f["path"] == "http/routes/notes.js")
-    content = pc.get("/v1/repo/files/routes/notes.js", params={"level": 3}).json()["content"]
+    content = pc.get("/v1/repo/files/http/routes/notes.js", params={"level": 3}).json()["content"]
     fixed = content.replace("note.author_id", "note.id")
     assert fixed != content
     r = pc.put(
@@ -180,7 +180,7 @@ def test_computed_diff_submission_from_draft(client):
     detail = pc.get(f"/v1/submissions/{r2.json()['submission_id']}").json()
     assert detail["payload"]["artifact"]["kind"] == "diff"
     # the canonical challenge package is untouched
-    after = pc.get("/v1/repo/files/routes/notes.js", params={"level": 3}).json()["content"]
+    after = pc.get("/v1/repo/files/http/routes/notes.js", params={"level": 3}).json()["content"]
     assert "note.author_id" in after  # frozen base unchanged
     assert target["path"] == "http/routes/notes.js"
 

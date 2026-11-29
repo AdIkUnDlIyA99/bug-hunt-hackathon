@@ -8,6 +8,17 @@ Each item lists whether it blocks marking the event READY (the readiness
 checklist in the admin console and `docs/ONE_SHOT_ACCEPTANCE_CRITERIA.md`
 enforce the blocking ones).
 
+## Deviation recorded with the expansion (2026-11-28)
+
+- The spec's tree layout (section 2.3) places `agent/` and `REPAIR_SET.md`
+  inside the participant tree. The repo file routes gate by level number
+  only, so in-tree workspace materials were readable from Level 1 - a
+  content leak the review confirmed. They are now excluded from the
+  generated tree and delivered through the level-gated Level 3 brief
+  (`organizer/l3-workspace-brief.md`, embedded in the Level 3 explain text).
+  Accepting this layout change is the recorded owner decision; the spec
+  sections 2.3/6.1 should be amended accordingly at the next spec revision.
+
 ## Landed in the challenge expansion (2026-11-28)
 
 - The level-scoped ground-truth filter (former gap 2 dependency) is in:

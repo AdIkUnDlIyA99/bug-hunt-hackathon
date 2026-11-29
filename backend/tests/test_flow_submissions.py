@@ -11,6 +11,7 @@ from flow_helpers import (
     enter_workspace,
     flow_client,
     go_live,
+    gt_bug,
     gt_bug_locations,
     gt_bug_report,
     gt_level_points,
@@ -19,6 +20,38 @@ from flow_helpers import (
     submit_empty,
     submit_flags,
 )
+
+
+def test_stage_ceilings_match_the_spec_constants(client):
+    """The per-level ceilings are spec numbers (expansion spec 8.5). If the
+    builder or the seed drifts from them, this fails before the event does."""
+    go_live(client)
+    pc = flow_client(client, TEAM1[0])
+    levels = pc.get("/v1/levels").json()["levels"]
+    assert gt_level_points(1) == 200
+    assert gt_level_points(2) == 425
+    assert gt_level_points(3) == 315
+    assert gt_level_points(4) == 315
+    assert {level["level_no"]: level["max_points"] for level in levels} == {
+        1: 200,
+        2: 425,
+        3: 315,
+        4: 315,
+    }
+
+
+def test_seeded_anchor_resolves_in_the_served_tree(client):
+    """Tie the generated manifest to reality: the primary anchor's file is
+    served, and the seeded 3-line window contains the injected anchor text."""
+    go_live(client)
+    pc = flow_client(client, TEAM1[0])
+    lock_repo(pc).raise_for_status()
+    loc = gt_bug("BUG-01")["locations"][0]
+    served = pc.get(f"/v1/repo/files/{loc['file_path']}", params={"level": 1})
+    assert served.status_code == 200, served.text
+    lines = served.json()["content"].splitlines()
+    window = "\n".join(lines[loc["line_start"] - 1 : loc["line_end"]])
+    assert "sessionTtlSeconds: 604," in window
 
 
 def test_l2_multilocation_flag_matches_cross_file_bug(client):

@@ -206,7 +206,7 @@ entry(
         },
     ],
     anchors=[{"file": "http/routes/notes.js", "pattern": "      subject: req.query.subjects,", "primary": True}],
-    aliases=[["req.query.subjects", 1.0], ["subject filter", 1.0], ["plural", 0.6], ["query parameter", 0.5]],
+    aliases=[["req.query.subjects", 1.0], ["subject filter", 1.0], ["plural parameter", 0.8]],
     tc={
         "id": "TC-04",
         "title": "subject=networks returns only networks notes",
@@ -253,7 +253,7 @@ entry(
         },
     ],
     anchors=[{"file": "http/routes/tags.js", "pattern": "req.params.tag_id", "primary": True}],
-    aliases=[["tag_id", 1.0], ["tagid", 1.0], ["params", 0.6], ["404", 0.5]],
+    aliases=[["req.params.tag_id", 1.0], ["tag id mismatch", 0.8], ["tag param", 0.8]],
     tc={
         "id": "TC-05",
         "title": "GET /api/tags/3/notes returns the cheatsheet notes",
@@ -298,7 +298,7 @@ entry(
         },
     ],
     anchors=[{"file": "http/routes/search.js", "pattern": "req.query.query", "primary": True}],
-    aliases=[["req.query.query", 1.0], ["q parameter", 1.0], ["query box", 0.6], ["search parameter", 0.5]],
+    aliases=[["req.query.query", 1.0], ["q parameter", 1.0], ["query box", 0.8]],
     tc={
         "id": "TC-06",
         "title": "search?q=journaling finds the seeded note",
@@ -345,7 +345,7 @@ entry(
         },
     ],
     anchors=[{"file": "domain/pagination.js", "pattern": '  ttle: "n.title",', "primary": True}],
-    aliases=[["sort whitelist", 1.0], ["ttle", 1.0], ["sort key", 0.8], ["title sort", 0.6], ["order by", 0.5]],
+    aliases=[["sort whitelist", 1.0], ["ttle", 1.0], ["sort key", 0.8], ["title sort", 0.6]],
     tc={
         "id": "TC-07",
         "title": "sort=title&order=asc starts alphabetically",
@@ -406,7 +406,7 @@ entry(
         },
     ],
     anchors=[{"file": "server.js", "pattern": '  app.use("/api/bookmark", bookmarksRouter);', "primary": True}],
-    aliases=[["mount", 1.0], ["bookmark", 0.8], ["404", 0.6], ["router path", 0.8], ["plural", 0.5]],
+    aliases=[["router mount path", 1.0], ["bookmarks plural", 0.8], ["api bookmark", 0.8]],
     tc={
         "id": "TC-08",
         "title": "POST /api/bookmarks answers for a signed-in user",
@@ -457,7 +457,7 @@ entry(
         },
     ],
     anchors=[{"file": "http/serializers/user.js", "pattern": "authorName: row.author_name ?? null", "primary": True}],
-    aliases=[["author_name", 1.0], ["authorname", 1.0], ["casing", 0.8], ["serializer", 0.8], ["snake case", 0.6]],
+    aliases=[["author_name", 1.0], ["authorname", 1.0], ["serializer", 0.8], ["snake case", 0.6]],
     tc={
         "id": "TC-09",
         "title": "note payloads carry author_name",
@@ -498,7 +498,7 @@ entry(
         },
     ],
     anchors=[{"file": "public/modules/bookmarks.js", "pattern": 'unbookmark: { method: "PUT"', "primary": True}],
-    aliases=[["put", 1.0], ["unbookmark", 1.0], ["method", 0.8], ["endpoint table", 0.6]],
+    aliases=[["unbookmark", 1.0], ["wrong method", 0.8], ["endpoint table", 0.6]],
     tc={
         "id": "TC-10",
         "title": "the unbookmark call stays POST",
@@ -538,7 +538,7 @@ entry(
         },
     ],
     anchors=[{"file": "public/modules/search.js", "pattern": 'doc.querySelector(".search-go")', "primary": True}],
-    aliases=[["queryselector", 1.0], ["selector", 1.0], ["class", 0.6], ["search-go", 1.0], ["id", 0.5]],
+    aliases=[["search-go", 1.0], ["queryselector", 1.0], ["class selector", 0.8]],
     tc={
         "id": "TC-11",
         "title": "the search wiring finds the id trigger",
@@ -585,7 +585,7 @@ entry(
         },
     ],
     anchors=[{"file": "http/routes/auth.js", "pattern": 'router.post("/register", rateLimit,', "primary": True}],
-    aliases=[["409", 1.0], ["duplicate", 1.0], ["email taken", 0.8], ["unique constraint", 0.8], ["500", 0.6]],
+    aliases=[["409", 1.0], ["duplicate", 1.0], ["email taken", 0.8], ["unique constraint", 0.8]],
     tc={
         "id": "TC-12",
         "title": "duplicate registration answers 409",
@@ -661,7 +661,7 @@ entry(
         {"file": "services/notes.js", "pattern": "createNote rejected: invalid author reference", "primary": False},
         {"file": "http/routes/notes.js", "pattern": "create note: author missing for", "primary": False},
     ],
-    aliases=[["author_id", 1.0], ["sanitize", 1.0], ["author missing", 1.0], ["session author", 0.8], ["mine", 0.5]],
+    aliases=[["author_id", 1.0], ["sanitize", 1.0], ["author missing", 1.0], ["session author", 0.8]],
     hidden_test_body="""
 const { cookie, user } = await registerUser(app);
 const created = await app.call("POST", "/api/notes", { cookie, body: { title: "Authored", body: "b", subject: "networks" } });
@@ -724,7 +724,7 @@ entry(
         {"file": "services/notes.js", "pattern": "subject filter returned 0 rows for", "primary": False},
         {"file": "db/queries/notes.js", "pattern": "Subject filters arrive as lowercase slugs", "primary": False},
     ],
-    aliases=[["slug", 1.0], ["normalizeSubject", 1.0], ["titlecase", 1.0], ["label", 0.8], ["0 rows", 0.6]],
+    aliases=[["slug", 1.0], ["normalizeSubject", 1.0], ["titlecase", 1.0], ["returns the label", 0.8], ["0 rows", 0.6]],
     hidden_test_body="""
 const domain = require(path.join(APP_ROOT, "domain", "notes.js"));
 assert.equal(domain.normalizeSubject("networks"), "networks", "normalizeSubject must return the slug");
@@ -1103,9 +1103,7 @@ entry(
     aliases=[
         ["view=admin", 1.0],
         ["is_admin", 1.0],
-        ["client side", 0.8],
         ["requireadmin", 1.0],
-        ["cookie", 0.6],
         ["broken access control", 0.8],
     ],
     hidden_test_body="""
@@ -1255,9 +1253,7 @@ entry(
         ["notes_total", 1.0],
         ["author filter", 1.0],
         ["subquery", 1.0],
-        ["stats", 0.8],
         ["campus total", 0.8],
-        ["profile count", 0.6],
     ],
     hidden_test_body="""
 const { cookie } = await registerUser(app);
@@ -1321,10 +1317,8 @@ entry(
     aliases=[
         ["err.message", 1.0],
         ["driver text", 1.0],
-        ["sqlite", 1.0],
-        ["500", 0.8],
+        ["constraint failed", 1.0],
         ["note_id_invalid", 0.8],
-        ["leak", 0.6],
     ],
     hidden_test_body="""
 const { cookie } = await registerUser(app);

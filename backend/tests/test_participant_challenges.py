@@ -102,7 +102,7 @@ def test_assignment_and_content_expose_exact_participant_fields(client):
             s.execute(
                 text(
                     "SELECT path, lang, content, line_count, sha256, size_bytes FROM app.challenge_files "
-                    "WHERE challenge_version_id = CAST(:challenge AS uuid) AND path = 'db.js'"
+                    "WHERE challenge_version_id = CAST(:challenge AS uuid) AND path = 'config/env.js'"
                 ),
                 {"challenge": assignment["challenge_id"]},
             )
@@ -120,7 +120,7 @@ def test_assignment_and_content_expose_exact_participant_fields(client):
 
     content_response = pc.get(
         f"/v1/challenges/{assignment['challenge_id']}/files/content",
-        params={"path": "./routes/../db.js"},
+        params={"path": "./docs/../config/env.js"},
     )
     assert content_response.status_code == 200, content_response.text
     assert content_response.json() == {
