@@ -14,14 +14,14 @@ import re
 
 MAX_SAFE_INTEGER = 9007199254740991
 
-_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-_CANONICAL_INT_RE = re.compile(r"^[1-9][0-9]*$")
-
 # ECMAScript WhiteSpace + <USP> (including U+FEFF) plus the LineTerminators
 # LF, CR, U+2028 and U+2029. Python's ``\s`` also strips U+0085 and U+001C..U+001F,
 # which JavaScript keeps, so request input must not use ``str.strip()``.
 _JS_WHITESPACE = r"[ \t\v\f\r\n\u00a0\ufeff\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+_WS = _JS_WHITESPACE[1:-1]
+_EMAIL_RE = re.compile(rf"^[^{_WS}@]+@[^{_WS}@]+\.[^{_WS}@]+$")
 _JS_TRIM_RE = re.compile(rf"^{_JS_WHITESPACE}+|{_JS_WHITESPACE}+$")
+_CANONICAL_INT_RE = re.compile(r"^[1-9][0-9]*$")
 
 
 class ApiError(Exception):

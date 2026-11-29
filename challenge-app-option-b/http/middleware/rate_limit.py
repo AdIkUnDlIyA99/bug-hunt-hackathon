@@ -20,7 +20,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 WINDOW_MS = 60000
 MAX_REQUESTS_PER_WINDOW = 40
 CLEANUP_INTERVAL_SECONDS = (WINDOW_MS * 120) / 1000
-DEFAULT_PATHS = ("/api/auth/register", "/api/auth/login")
+DEFAULT_PATHS = (
+    "/api/auth/register",
+    "/api/auth/login",
+    "/api/auth/register/",
+    "/api/auth/login/",
+)
 
 
 @dataclass(frozen=True)

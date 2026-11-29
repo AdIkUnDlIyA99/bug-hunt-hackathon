@@ -45,9 +45,21 @@ def serialize_note(row: Any, tags: Any = None) -> dict[str, Any]:
     return note
 
 
+def _js_slice(value: str, limit: int) -> str:
+    """Mirror JavaScript ``String.prototype.slice(0, limit)`` in UTF-16 units.
+
+    ``surrogatepass`` keeps lone surrogates (possible after JSON decoding) as
+    one code unit each, the same as a JavaScript string. Slicing the encoded
+    byte string at ``limit * 2`` therefore matches the native ``slice`` even
+    when a surrogate pair straddles the boundary.
+    """
+    raw = value.encode("utf-16-le", errors="surrogatepass")
+    return raw[: limit * 2].decode("utf-16-le", errors="surrogatepass")
+
+
 def serialize_note_summary(row: Any) -> dict[str, Any]:
     """Return a note without ``body`` plus a 140 character ``excerpt``."""
     note = serialize_note(row)
     body = note.pop("body")
-    note["excerpt"] = _js_string_falsy(body)[:140]
+    note["excerpt"] = _js_slice(_js_string_falsy(body), 140)
     return note

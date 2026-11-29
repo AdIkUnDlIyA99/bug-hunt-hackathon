@@ -40,6 +40,7 @@
     "http/__init__.py",
     "http/middleware/__init__.py",
     "http/middleware/error_handler.py",
+    "http/middleware/query.py",
     "http/middleware/rate_limit.py",
     "http/middleware/require_auth.py",
     "http/middleware/session.py",

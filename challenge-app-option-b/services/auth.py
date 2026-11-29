@@ -7,7 +7,13 @@ account separately.
 
 from __future__ import annotations
 
-from http.middleware.validate import _js_nullish_string, http_error, require_email, require_string
+from http.middleware.validate import (
+    _js_length,
+    _js_nullish_string,
+    http_error,
+    require_email,
+    require_string,
+)
 
 from db.queries import users as users_queries
 from domain import auth as auth_domain
@@ -19,7 +25,7 @@ def register(db, raw):
     clean_email = require_email(data.get("email"))
     clean_name = require_string(data.get("name"), "name", min=1, max=80)
     clean_password = _js_nullish_string(data.get("password"))
-    if len(clean_password) < 8:
+    if _js_length(clean_password) < 8:
         raise http_error(400, "password_weak", "Passwords need at least 8 characters.")
     user = users_queries.create_user(
         db,
