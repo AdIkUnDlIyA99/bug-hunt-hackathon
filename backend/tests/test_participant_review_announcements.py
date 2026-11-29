@@ -93,7 +93,7 @@ def _insert_review_item(
                 "line_end, category, flag_code, received_at) VALUES "
                 "(CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), CAST(:stage AS uuid), "
                 "CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), :kind, :key, "
-                "CAST(:payload AS jsonb), :hash, :status, :receipt, :title, 'db.js', 10, 12, 'logic', :flag, :received)"
+                "CAST(:payload AS jsonb), :hash, :status, :receipt, :title, 'config/env.js', 10, 12, 'logic', :flag, :received)"
             ),
             {
                 "id": submission_id,
@@ -188,7 +188,7 @@ def test_review_queue_is_ordered_and_excludes_internal_fields(client):
             "submission_id": fixture["submission_id"],
             "kind": "bug_report",
             "title": fixture["title"],
-            "file_path": "db.js",
+            "file_path": "config/env.js",
             "line_range": [10, 12],
             "category": "logic",
             "received_at": fixture["received_at"],
@@ -307,7 +307,7 @@ def test_review_detail_returns_plain_payload_file_context_and_team_history(clien
             s.execute(
                 text(
                     "SELECT content, lang, line_count FROM app.challenge_files "
-                    "WHERE challenge_version_id = CAST(:challenge AS uuid) AND path = 'db.js'"
+                    "WHERE challenge_version_id = CAST(:challenge AS uuid) AND path = 'config/env.js'"
                 ),
                 {"challenge": str(context["challenge_id"])},
             )
@@ -327,7 +327,7 @@ def test_review_detail_returns_plain_payload_file_context_and_team_history(clien
             "kind": "bug_report",
             "title": fixture["title"],
             "payload": fixture["payload"],
-            "file_path": "db.js",
+            "file_path": "config/env.js",
             "line_start": 10,
             "line_end": 12,
             "category": "logic",

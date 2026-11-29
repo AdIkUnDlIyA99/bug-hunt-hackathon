@@ -102,7 +102,7 @@ def main() -> int:
     check("challenge files listed", len(challenge["files"]) >= 11, str(len(challenge.get("files", []))))
     check("instructions present", "Papyrus" in (challenge.get("instructions_markdown") or ""))
     fid = challenge["challenge_id"]
-    content = pc.get(f"{BASE}/v1/challenges/{fid}/files/content", params={"path": "routes/notes.js"}).json()
+    content = pc.get(f"{BASE}/v1/challenges/{fid}/files/content", params={"path": "http/routes/notes.js"}).json()
     check("file content readable", "deleteNote" in content.get("content", ""))
     r = pc.get(f"{BASE}/v1/challenges/{fid}/files/content", params={"path": "../../etc/passwd"})
     check("path traversal rejected", r.status_code == 400, f"{r.status_code}")
@@ -114,7 +114,7 @@ def main() -> int:
     report = {
         "kind": "bug_report",
         "challenge_id": fid,
-        "file_path": "routes/notes.js",
+        "file_path": "http/routes/notes.js",
         "line_start": 44,
         "line_end": 46,
         "category": "data_handling",
@@ -157,12 +157,12 @@ def main() -> int:
     time.sleep(1)
     report2 = {
         **report,
-        "file_path": "db.js",
-        "line_start": 57,
-        "line_end": 60,
-        "title": "Delete query binds wrong column",
-        "description": "deleteNote prepares DELETE FROM notes WHERE id = ? and the route feeds it the author id; the wrong row disappears.",
-        "category": "data_handling",
+        "file_path": "config/env.js",
+        "line_start": 1,
+        "line_end": 3,
+        "title": "Session TTL hard-coded in config",
+        "description": "config/env.js pins sessionTtlSeconds to an unbalanced value, so sessions outlive the documented lifetime.",
+        "category": "configuration",
     }
     r5 = pc.post(f"{BASE}/v1/submissions", json=report2, headers={"Idempotency-Key": str(uuid.uuid4())})
     check("second report on another file accepted", r5.status_code == 202, r5.text[:200])
