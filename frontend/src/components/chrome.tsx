@@ -1,5 +1,5 @@
-import { NavLink, Link, Outlet, Navigate, useLocation } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { NavLink, Link, Outlet, Navigate, useLocation, useNavigationType } from 'react-router-dom'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useAuth, homePathFor } from '../lib/auth'
 import { Button, LoadingShell, Panel, Chip } from '../ui/components'
 import { ShieldIcon } from '../ui/icons'
@@ -23,13 +23,45 @@ function roleLabel(role: string): string {
 
 export function PublicLayout() {
   const { user } = useAuth()
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const progressBarRef = useRef<HTMLDivElement>(null)
+
+  // Scroll to top on push/replace navigations, unless heading to an anchor
+  // hash. Back/forward (POP) keeps the browser's scroll restoration.
+  // behavior:'instant' overrides the global html{scroll-behavior:smooth} so
+  // the jump does not animate through the page on every route change.
+  useEffect(() => {
+    if (navigationType !== 'POP' && !location.hash) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+  }, [location.pathname, location.hash, navigationType])
+
+  // Track scroll progress down the document. Writes go straight to the bar
+  // element so scroll events never re-render the layout tree.
+  useEffect(() => {
+    const bar = progressBarRef.current
+    if (!bar) return
+    const onScroll = () => {
+      const el = document.documentElement
+      const total = el.scrollHeight - el.clientHeight
+      const pct = total > 0 ? (window.scrollY / total) * 100 : 0
+      bar.style.width = `${pct}%`
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [location.pathname])
+
   return (
     <div>
       <a className="skip-link" href="#main">Skip to content</a>
+      <div ref={progressBarRef} className="scroll-progress-bar" aria-hidden="true" />
       <header className="topbar">
         <div className="wrap topbar-inner">
           <Wordmark />
           <nav className="topnav" aria-label="Site">
+            <a href="/#how-it-works" className="hide-sm">How it works</a>
             <NavLink to="/rules">Rules</NavLink>
             {user ? (
               <NavLink to={homePathFor(user.role)}>Open console</NavLink>
@@ -39,7 +71,7 @@ export function PublicLayout() {
           </nav>
         </div>
       </header>
-      <main id="main" tabIndex={-1}>
+      <main id="main" key={location.pathname} className="page-transition" tabIndex={-1}>
         <Outlet />
       </main>
       <SiteFooter />
@@ -105,6 +137,11 @@ const NAV: Record<string, { to: string; label: string; roles: string[] }[]> = {
 
 export function ConsoleShell({ area, children, aside }: { area: '/app' | '/review' | '/admin'; children: ReactNode; aside?: ReactNode }) {
   const { user, logout } = useAuth()
+  const location = useLocation()
+  const previewEnabled =
+    area === '/admin' &&
+    import.meta.env.DEV &&
+    new URLSearchParams(location.search).get('preview') === 'admin'
   const items = NAV[area] ?? []
   return (
     <div>
@@ -114,7 +151,11 @@ export function ConsoleShell({ area, children, aside }: { area: '/app' | '/revie
           <Wordmark />
           <nav className="topnav" aria-label={`${area === '/admin' ? 'Admin' : area === '/review' ? 'Review' : 'Participant'} console`}>
             {items.map((i) => (
-              <NavLink key={i.to} to={i.to} end={i.to === area}>
+              <NavLink
+                key={i.to}
+                to={previewEnabled ? `${i.to}?preview=admin` : i.to}
+                end={i.to === area}
+              >
                 {i.label}
               </NavLink>
             ))}
@@ -140,9 +181,37 @@ export function ConsoleShell({ area, children, aside }: { area: '/app' | '/revie
 }
 
 /** Route guard: waits for session restore, then enforces the role. */
-export function RequireRole({ roles, children }: { roles: string[]; children: ReactNode }) {
+export function RequireRole({
+  roles,
+  children,
+  devPreview = false,
+}: {
+  roles: string[]
+  children: ReactNode
+  devPreview?: boolean
+}) {
   const { user, status } = useAuth()
   const location = useLocation()
+  const previewEnabled =
+    devPreview &&
+    import.meta.env.DEV &&
+    new URLSearchParams(location.search).get('preview') === 'admin'
+
+  if (previewEnabled) {
+    return (
+      <>
+        <div className="wrap-wide" role="status" style={{ paddingTop: 12 }}>
+          <div className="banner banner-tone-warn">
+            <span className="banner-title">Local admin preview</span>
+            <div className="small">
+              Sign-in is skipped for this UI only. Protected API requests still require an authorized account.
+            </div>
+          </div>
+        </div>
+        {children}
+      </>
+    )
+  }
 
   if (status === 'loading') {
     return (

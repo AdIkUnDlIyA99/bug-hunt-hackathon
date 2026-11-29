@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 
 from ..db import app_session
@@ -44,6 +44,7 @@ def leaderboard(
     stage_id: str,
     request: Request,
     response: Response,
+    since: int | None = Query(default=None, ge=0),
     p: Principal = Depends(get_principal),
 ):
     with app_session() as s:
@@ -77,6 +78,12 @@ def leaderboard(
     # client keeps its cached payload instead of re-downloading it.
     etag = f'W/"lb-{stage_id}-{snap["version"]}"'
     if request.headers.get("If-None-Match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    # Version-based conditional polling (from main): a client that already has
+    # snapshot version >= the current one gets an empty 304. The two mechanisms
+    # (ETag via If-None-Match, explicit ?since= version) are complementary: a
+    # client that does not cache the payload still gets cheap polling.
+    if since is not None and int(snap["version"]) <= since:
         return Response(status_code=304, headers={"ETag": etag})
     response.headers["ETag"] = etag
     return {
