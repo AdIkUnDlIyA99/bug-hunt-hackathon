@@ -15,6 +15,7 @@ from flow_helpers import (
     gt_bug_locations,
     gt_bug_report,
     gt_level_points,
+    gt_manifest,
     lock_repo,
     open_level_window,
     submit_empty,
@@ -52,6 +53,68 @@ def test_seeded_anchor_resolves_in_the_served_tree(client):
     lines = served.json()["content"].splitlines()
     window = "\n".join(lines[loc["line_start"] - 1 : loc["line_end"]])
     assert "sessionTtlSeconds: 604," in window
+
+
+def _level2_only_bug() -> tuple[dict, dict]:
+    """Pick a Level 2 award unit whose primary anchor is not shared with Level 1.
+    The test must follow the generated manifest, not a hard-coded bug code."""
+    bugs = gt_manifest()["bugs"]
+    level1_files = {loc["file_path"] for bug in bugs if bug["level"] == 1 for loc in bug["locations"]}
+    for bug in bugs:
+        if bug["level"] != 2:
+            continue
+        primary = next((loc for loc in bug["locations"] if loc.get("is_primary")), bug["locations"][0])
+        if primary["file_path"] not in level1_files:
+            return bug, primary
+    raise AssertionError("no Level 2 award unit has an anchor outside Level 1")
+
+
+def test_l1_report_cannot_win_a_level2_award(client):
+    """Ground truth is level-scoped (expansion spec 1.4). A Level 1 report that
+    points at a Level 2 anchor with perfect aliases must not claim that unit."""
+    go_live(client)
+    pcs = {e: flow_client(client, e) for e in TEAM1}
+    lock_repo(pcs[TEAM1[0]]).raise_for_status()
+    p1 = pcs[TEAM1[0]]
+    enter_workspace(p1, 1).raise_for_status()
+
+    bug, loc = _level2_only_bug()
+    code = bug["code"]
+    aliases = ", ".join(keyword for keyword, _ in bug["aliases"])
+    report = {
+        "title": bug["title"],
+        "category": bug["category"],
+        "description": f"{bug['explanation']} Matching concepts: {aliases}.",
+        "evidence": "Reproduced against the served tree.",
+        "locations": [
+            {
+                "file_path": loc["file_path"],
+                "line_start": loc["line_start"],
+                "line_end": loc["line_end"],
+            }
+        ],
+    }
+    r = submit_flags(p1, 1, [report])
+    assert r.status_code == 202, r.text
+    worker_drain()
+
+    from app.db import app_session
+    from sqlalchemy import text
+
+    with app_session() as s:
+        assert (
+            s.execute(text("SELECT 1 FROM app.award_claims WHERE award_unit_id = :code"), {"code": code}).first()
+            is None
+        )
+        outcome = s.execute(
+            text(
+                "SELECT outcome FROM app.submission_flag_results f "
+                "JOIN app.submissions s ON s.id = f.submission_id "
+                "WHERE s.kind = 'level_report' AND f.matched_bug_code = :code"
+            ),
+            {"code": code},
+        ).first()
+        assert outcome is None
 
 
 def test_l2_multilocation_flag_matches_cross_file_bug(client):

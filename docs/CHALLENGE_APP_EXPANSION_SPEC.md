@@ -144,8 +144,11 @@ organizer/
   gt-manifest.json            restricted: codes, level, points, aliases, anchors
   injection-manifest.json     restricted: ordered patches applied to reference
   answer-key.md               restricted: reproduction, root cause, fix guidance
-  sidequest-flags.json        restricted: HMAC hashes of side quest flags
+  sidequest-plaintext.json    restricted: side quest flag plaintext for hashing
+  sidequest-pack/             participant download, not part of the file tree
+  hidden_tests/               restricted: offline checks used by the builder
 scripts/
+  challenge_content.py        defect authoring source (restricted)
   build_papyrus_challenge.py  reference -> challenge-app, lint, anchors, manifest
 ```
 
@@ -588,8 +591,8 @@ before the event, using the same anchors.
 6. Land the level-scoped candidate filter from section 1.4 before seeding the
    expanded catalog.
 7. Update `docs/CHALLENGE_DESIGN_AND_GROUND_TRUTH.md` and
-   `challenge-app/ORGANIZER_ANSWER_KEY.md` from the generated manifest so the
-   documents cannot drift from the seeded truth.
+   `organizer/answer-key.md` from the generated manifest so the documents
+   cannot drift from the seeded truth.
 
 ## 9. Calibration and outside judges
 
