@@ -55,8 +55,8 @@ def test_seeded_anchor_resolves_in_the_served_tree(client):
     assert "sessionTtlSeconds: 604," in window
 
 
-def _level2_only_bug() -> dict:
-    """Pick a Level 2 award unit whose anchor is not shared with Level 1.
+def _level2_only_bug() -> tuple[dict, dict]:
+    """Pick a Level 2 award unit whose primary anchor is not shared with Level 1.
     The test must follow the generated manifest, not a hard-coded bug code."""
     bugs = gt_manifest()["bugs"]
     level1_files = {loc["file_path"] for bug in bugs if bug["level"] == 1 for loc in bug["locations"]}
@@ -65,7 +65,7 @@ def _level2_only_bug() -> dict:
             continue
         primary = next((loc for loc in bug["locations"] if loc.get("is_primary")), bug["locations"][0])
         if primary["file_path"] not in level1_files:
-            return bug
+            return bug, primary
     raise AssertionError("no Level 2 award unit has an anchor outside Level 1")
 
 
@@ -78,9 +78,8 @@ def test_l1_report_cannot_win_a_level2_award(client):
     p1 = pcs[TEAM1[0]]
     enter_workspace(p1, 1).raise_for_status()
 
-    bug = _level2_only_bug()
+    bug, loc = _level2_only_bug()
     code = bug["code"]
-    loc = bug["locations"][0]
     aliases = ", ".join(keyword for keyword, _ in bug["aliases"])
     report = {
         "title": bug["title"],

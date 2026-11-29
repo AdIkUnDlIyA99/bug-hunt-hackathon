@@ -87,7 +87,8 @@ def my_assignments(p: Principal = Depends(get_principal)):
         )
         # Database collation treats hyphens and dots differently from Python.
         # Sort here so the participant file tree is deterministic on every host.
-        files = sorted(files, key=lambda f: str(f["path"]).casefold())
+        # The raw path is the tie-breaker for names equal under casefold.
+        files = sorted(files, key=lambda f: (str(f["path"]).casefold(), str(f["path"])))
     return {
         "assignments": [
             {
