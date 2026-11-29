@@ -208,6 +208,14 @@ def evaluate_submission(payload: dict) -> None:
                 text("UPDATE app.submissions SET status='rejected_auto' WHERE id = CAST(:sid AS uuid)"),
                 {"sid": submission_id},
             )
+        elif decision.outcome == "duplicate":
+            # REM-007 (rescore idempotency): the team already holds this award
+            # unit (e.g. a rescore re-ran the deterministic match); terminal
+            # duplicate, no review item, no re-enqueue.
+            session.execute(
+                text("UPDATE app.submissions SET status='duplicate' WHERE id = CAST(:sid AS uuid)"),
+                {"sid": submission_id},
+            )
         else:  # needs_review
             session.execute(
                 text("UPDATE app.submissions SET status='needs_review' WHERE id = CAST(:sid AS uuid)"),
@@ -460,14 +468,17 @@ def apply_review_outcome(payload: dict) -> None:
                     reverses_entry_id=str(entry["id"]),
                     note="REVIEW_REJECT_REVERSAL",
                 )
-            claim_row = session.execute(
+            # REM-011 correction (audit review): release EVERY claim held by
+            # this submission, not only the first, so a multi-claim submission
+            # cannot strand remaining units after rejection.
+            claim_rows = session.execute(
                 text(
                     "SELECT stage_id, team_id, award_unit_id FROM app.award_claims "
-                    "WHERE submission_id = CAST(:sid AS uuid) LIMIT 1"
+                    "WHERE submission_id = CAST(:sid AS uuid)"
                 ),
                 {"sid": submission_id},
-            ).first()
-            if claim_row:
+            ).all()
+            for claim_row in claim_rows:
                 session.execute(
                     text(
                         "DELETE FROM app.award_claims WHERE stage_id = CAST(:s AS uuid) "

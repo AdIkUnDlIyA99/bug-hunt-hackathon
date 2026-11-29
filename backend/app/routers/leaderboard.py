@@ -155,12 +155,21 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
                 }
             )
         # REM-049: own-team rank among released stage totals (count of teams
-        # with a strictly higher ledger total in the same stage, +1).
+        # with a strictly higher ledger total in the same stage, +1). All the
+        # stage's teams count, including teams without ledger rows (their
+        # total is 0), so a penalized team ranks below every zero-score team.
         rank = (
             s.execute(
                 text(
-                    "SELECT COUNT(*) FROM (SELECT l.team_id, SUM(l.points) AS t FROM app.score_ledger_entries l "
-                    "WHERE l.stage_id = CAST(:st AS uuid) GROUP BY l.team_id HAVING SUM(l.points) > :total) AS higher"
+                    "SELECT COUNT(*) FROM ("
+                    "SELECT tm.team_id, COALESCE(SUM(l.points), 0) AS t "
+                    "FROM app.team_members tm "
+                    "JOIN app.stages st ON st.id = CAST(:st AS uuid) AND st.event_id = "
+                    "(SELECT event_id FROM app.teams t2 WHERE t2.id = tm.team_id) "
+                    "LEFT JOIN app.score_ledger_entries l "
+                    "ON l.team_id = tm.team_id AND l.stage_id = CAST(:st AS uuid) "
+                    "GROUP BY tm.team_id HAVING COALESCE(SUM(l.points), 0) > :total"
+                    ") AS higher"
                 ),
                 {"st": stage_id, "total": total},
             ).scalar_one()

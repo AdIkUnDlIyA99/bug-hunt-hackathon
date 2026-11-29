@@ -425,7 +425,7 @@ def test_negative_flag_rejections(client):
         ],
     )
     assert r3.status_code == 422, r3.text
-    detail = r3.json()["detail"]
+    detail = r3.json()["error"]["details"]["errors"]
     assert detail[0]["type"] == "too_long"
     assert detail[0]["loc"] == ["body", "flags", 0, "locations"]
 

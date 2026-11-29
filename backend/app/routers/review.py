@@ -28,21 +28,22 @@ router = APIRouter(tags=["review"])
 CLAIM_TIMEOUT_MIN = 10
 
 
-def _encode_cursor(created_at: datetime, item_id: str) -> str:
-    """Opaque queue cursor: base64("created_at|id") over the (created_at, id) DESC order (REM-028)."""
-    return base64.b64encode(f"{created_at.isoformat()}|{item_id}".encode()).decode()
+def _encode_cursor(priority: int, created_at: datetime, item_id: str) -> str:
+    """Opaque queue cursor: base64("priority|created_at|id") over the (priority, created_at, id) ASC order (REM-028)."""
+    return base64.b64encode(f"{int(priority)}|{created_at.isoformat()}|{item_id}".encode()).decode()
 
 
-def _decode_cursor(cursor: str) -> tuple[str, str]:
+def _decode_cursor(cursor: str) -> tuple[str, str, str]:
     """Decode a queue cursor; tampered tokens fail as VALIDATION_ERROR (REM-028)."""
     try:
         raw = base64.b64decode(cursor.encode(), validate=True).decode()
-        cur_ts, cur_id = raw.split("|", 1)
+        cur_pri, cur_ts, cur_id = raw.split("|", 2)
+        int(cur_pri)  # cursors are ints; anything else is tampered
         uuid.UUID(cur_id)
         datetime.fromisoformat(cur_ts)  # server cursors are isoformat(); anything else is tampered
     except ValueError as err:
         raise ApiError("VALIDATION_ERROR", details={"cursor": "Invalid cursor."}) from err
-    return cur_ts, cur_id
+    return cur_pri, cur_ts, cur_id
 
 
 @router.get("/review/queue")
@@ -76,8 +77,14 @@ def review_queue(
         row_binds = {**binds, "n": limit}
         cursor_sql = ""
         if cursor:
-            cur_ts, cur_id = _decode_cursor(cursor)
-            cursor_sql = " AND (ri.created_at, ri.id) < (CAST(:cts AS timestamptz), CAST(:cid AS uuid))"
+            cur_pri, cur_ts, cur_id = _decode_cursor(cursor)
+            # priority-first keyset cursor: strictly greater (priority, created_at, id)
+            # tuples come after the cursor row.
+            cursor_sql = (
+                " AND (ri.priority, ri.created_at, ri.id) > "
+                "(CAST(:cpri AS integer), CAST(:cts AS timestamptz), CAST(:cid AS uuid))"
+            )
+            row_binds["cpri"] = int(cur_pri)
             row_binds["cts"] = cur_ts
             row_binds["cid"] = cur_id
         rows = (
@@ -88,7 +95,7 @@ def review_queue(
                     "sub.category, sub.received_at, sub.status AS submission_status, "
                     "sub.flag_code IS NOT NULL AS has_flag "
                     "FROM app.review_items ri JOIN app.submissions sub ON sub.id = ri.submission_id "
-                    f"WHERE {where}{cursor_sql} ORDER BY ri.created_at DESC, ri.id DESC LIMIT :n"
+                    f"WHERE {where}{cursor_sql} ORDER BY ri.priority, ri.created_at, ri.id LIMIT :n"
                 ),
                 row_binds,
             )
@@ -124,7 +131,7 @@ def review_queue(
     next_cursor = None
     if len(rows) >= limit:
         last = rows[-1]
-        next_cursor = _encode_cursor(last["created_at"], str(last["id"]))
+        next_cursor = _encode_cursor(last["priority"], last["created_at"], str(last["id"]))
     return {"items": items, "next_cursor": next_cursor, "total": int(total)}
 
 

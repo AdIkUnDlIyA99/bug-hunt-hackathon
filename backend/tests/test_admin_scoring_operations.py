@@ -196,7 +196,7 @@ def test_manual_adjustments_are_admin_only_audited_and_append_only(client):
 
 
 def test_disputes_list_and_upheld_resolution_append_one_linked_adjustment(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     context = _context()
 
     from app.db import app_session
@@ -293,14 +293,21 @@ def test_disputes_list_and_upheld_resolution_append_one_linked_adjustment(client
     assert entry["note"].startswith(f"Dispute {dispute_id[:8]} upheld:")
     assert str(audit["actor_id"]) == str(resolved["resolved_by"])
     assert audit["entity_id"] == dispute_id
-    assert audit["details"] == {"outcome": "upheld"}
+    # PR #61 contract: dispute-resolution audit details carry the outcome,
+    # the adjustment magnitude and the resolution text.
+    assert audit["details"]["outcome"] == "upheld"
+    assert audit["details"]["adjust_points"] == 7.5
+    assert "resolution" in audit["details"]
 
     response = organizer.post(
         f"/v1/admin/disputes/{dispute_id}/resolve",
         json={"outcome": "rejected", "resolution": "Replayed resolution", "adjust_points": 99},
     )
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["details"] == {"dispute": "Already resolved."}
+    # REM-048 (PR #61): re-resolution is idempotent-rejected with 409
+    # IDEMPOTENCY_CONFLICT; the details report the standing resolution.
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert response.json()["error"]["details"]["status"] == "upheld"
     with app_session() as session:
         unchanged = (
             session.execute(
@@ -326,7 +333,7 @@ def test_disputes_list_and_upheld_resolution_append_one_linked_adjustment(client
 
 
 def test_rejected_dispute_records_resolution_without_a_score_adjustment(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     context = _context()
 
     from app.db import app_session

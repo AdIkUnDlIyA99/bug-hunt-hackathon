@@ -13,6 +13,7 @@ or is reported, one lease requeue pass, then a clean exit.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import signal
 import threading
@@ -25,10 +26,9 @@ from app import (
     evaluator_level,  # noqa: F401  (registers the level evaluation handler)
     jobs,
 )
-from app.db import app_session, requeue_owned_leases
+from app.db import app_engine, app_session, requeue_owned_leases
 from app.jobs import requeue_expired_leases
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s worker %(message)s")
 log = logging.getLogger("worker")
@@ -71,20 +71,49 @@ def _in_flight_count() -> int:
         return _in_flight
 
 
-def _try_acquire_leader_lock(session: Session) -> bool:
-    """True when this worker holds the singleton scheduler advisory lock."""
-    row = session.execute(
+_leader_lock_conn: object | None = None
+
+
+def _try_acquire_leader_lock() -> bool:
+    """REM-021: hold the scheduler advisory lock on a DEDICATED connection.
+
+    A session-scoped ``pg_try_advisory_lock`` taken on a per-cycle pooled
+    checkout can be silently stranded (the pool hands that connection to the
+    next session and the lock is never released nor re-checkable), so with
+    more than one checkout the scan can stop running on every worker at once.
+    The lock is therefore taken once on a dedicated AUTOCOMMIT connection that
+    stays checked out for the whole worker lifetime; it is released when this
+    process exits (graceful shutdown closes it, a crash closes the socket
+    server-side), and every other worker's per-cycle ``pg_try_advisory_lock``
+    keeps failing fast until then.
+    """
+    global _leader_lock_conn
+    if _leader_lock_conn is not None:
+        return True
+    conn = app_engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+    acquired = conn.execute(
         text("SELECT pg_try_advisory_lock(:k) AS acquired"),
         {"k": AUTO_SUBMIT_LEADER_LOCK_KEY},
     ).scalar()
-    return bool(row)
+    if not acquired:
+        conn.close()
+        return False
+    _leader_lock_conn = conn
+    return True
+
+
+def _release_leader_lock() -> None:
+    """REM-021/070: release the scheduler lock on graceful shutdown."""
+    global _leader_lock_conn
+    if _leader_lock_conn is not None:
+        with contextlib.suppress(Exception):
+            _leader_lock_conn.close()
+        _leader_lock_conn = None
 
 
 def _run_auto_submit_scan_if_leader() -> None:
     """REM-021: only the advisory-lock leader runs the singleton deadline scan."""
-    with app_session() as s:
-        leader = _try_acquire_leader_lock(s)
-    if not leader:
+    if not _try_acquire_leader_lock():
         log.debug("auto-submit scan skipped: another worker holds the scheduler lock")
         return
     # the scheduler is the authority for deadline auto-submits even
@@ -130,6 +159,7 @@ def main() -> None:
 def _on_shutdown() -> None:
     """REM-070: stop claiming, report in-flight work, requeue leases once, exit."""
     log.info("worker shutting down: in-flight jobs at signal time: %d", _in_flight_count())
+    _release_leader_lock()
     try:
         with app_session() as s:
             # Own leases first (REM-021/070, migration 0008): jobs this worker

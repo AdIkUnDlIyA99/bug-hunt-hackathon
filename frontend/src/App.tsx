@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Route, Routes, Navigate, Outlet } from 'react-router-dom
+import { Route, Routes, Navigate, Outlet } from 'react-router-dom'
 import { PublicLayout, RequireRole, ConsoleShell } from './components/chrome'
 import ErrorBoundary from './components/ErrorBoundary'
 import { submitFromOutbox } from './lib/api-levels'

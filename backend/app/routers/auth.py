@@ -33,6 +33,7 @@ from ..deps import (
     step_up_verified,
 )
 from ..errors import ApiError
+from ..tenancy import require_tenant
 
 router = APIRouter(tags=["auth"])
 
@@ -256,9 +257,9 @@ def register(
     rate_limit(f"register:{request.client.host if request.client else ''}", limit=10, window_s=60)
     try:
         with app_session() as s:
-            tenant = s.execute(text("SELECT id FROM app.tenants ORDER BY created_at LIMIT 1")).first()
-            if tenant is None:
-                raise ApiError("VALIDATION_ERROR", details={"tenant": "No tenant exists. Run the seed script."})
+            # REM-001: the staff account joins the CALLER's tenant (server-derived
+            # from the authenticated principal), never a global first-tenant lookup.
+            tenant_id = require_tenant(s, p.tenant_id)
             user_id = str(uuid7())
             s.execute(
                 text(
@@ -267,7 +268,7 @@ def register(
                 ),
                 {
                     "id": user_id,
-                    "t": str(tenant[0]),
+                    "t": tenant_id,
                     "email": body.email.lower(),
                     "name": body.name,
                     "role": body.role,

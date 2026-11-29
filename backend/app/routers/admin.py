@@ -18,10 +18,11 @@ import json
 import math
 import uuid
 from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -101,6 +102,7 @@ def _finalize_preflight(session, event_id: str) -> tuple[bool, list[str]]:
         blockers.append("audit chain verification failed")
     return (len(blockers) == 0, blockers)
 
+
 # --- shared input validation (F-C-06 / F-C-18) ----------------------------------
 
 # The score ledger stores NUMERIC(10,2); this is the technical column limit,
@@ -167,7 +169,6 @@ def _is_uuid(value: object) -> bool:
     except (ValueError, AttributeError, TypeError):
         return False
     return True
-
 
 
 # --- events -------------------------------------------------------------------
@@ -762,7 +763,9 @@ def control_stage(
 
 
 class StageReleaseIn(BaseModel):
-    action: str = "release"
+    # F-C-15: the action is required; an unknown or missing action must fail
+    # before any state is touched.
+    action: str
     reason: str = Field(min_length=3, max_length=500)
 
 
@@ -1530,7 +1533,6 @@ class BugLocationIn(BaseModel):
     raised KeyError/DB errors inside the gt session (500). The fields mirror
     gt.gt_locations: file_path VARCHAR(500), positive line integers."""
 
-
     file_path: str = Field(min_length=1, max_length=500)
     line_start: int = Field(ge=1)
     line_end: int = Field(ge=1)
@@ -1542,7 +1544,6 @@ class BugAliasIn(BaseModel):
 
     keyword: str = Field(min_length=1, max_length=120)
     weight: float = Field(default=1.0, ge=0, le=9.99)
-
 
 
 class BugIn(BaseModel):
@@ -1893,12 +1894,17 @@ def record_test_results(
     """
     if body.tests_passed > body.tests_total:
         raise ApiError("VALIDATION_ERROR", details={"tests": "tests_passed cannot exceed tests_total."})
+    if not _is_uuid(body.submission_id):
+        # F-C-12: malformed ids must fail as validation, not as a DB cast error
+        raise ApiError("VALIDATION_ERROR", details={"submission_id": "A valid submission id is required."})
     with app_session() as s:
         cv = require_challenge_in_tenant(s, challenge_id, p.tenant_id)  # REM-001 tenant scope
         # REM-001: the submission must belong to this challenge and tenant.
         sub = require_submission_in_tenant(s, body.submission_id, p.tenant_id)
         if str(sub["challenge_version_id"]) != challenge_id:
-            raise ApiError("VALIDATION_ERROR", details={"submission_id": "Submission is not for this challenge."})
+            raise ApiError(
+                "VALIDATION_ERROR", details={"submission_id": "Submission does not belong to this challenge."}
+            )
         # F-C-12: a hand-forged cross-event reference cannot reach the worker;
         # only kinds that carry award claims can be scored, and a submission
         # without a team has nothing to pay.
@@ -2074,7 +2080,9 @@ def time_adjustment(
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
         stage = require_stage_in_tenant(s, body.stage_id, p.tenant_id)  # REM-001 tenant scope
         if str(stage["event_id"]) != event_id:
-            raise ApiError("VALIDATION_ERROR", details={"stage_id": "Stage must belong to the selected event."})
+            # Non-enumerating 404 for a stage that exists but belongs to a
+            # different event (same tenant): matches the tenant-scoped lookups.
+            raise ApiError("NOT_FOUND")
         if body.user_id:
             member = s.execute(
                 text(
@@ -2257,14 +2265,23 @@ def audit_log(
 ):
     """Cursor-paginated audit log (REM-028) with filters (REM-028).
 
-    The audit chain is global; tenant isolation of audit reads is enforced by
-    requiring the organizer role, which is itself tenant-bound. A per-tenant
-    audit filter is a future refinement.
+    The audit chain is global; the LISTING is tenant-scoped like every other
+    admin read (REM-001 residual fix from the merge review): an entry is
+    visible when its actor belongs to the caller's tenant or it was written
+    for one of the caller's tenant's event scopes.
     """
     clauses: list[str] = []
     binds: dict = {"n": limit}
     total_clauses: list[str] = []
     total_binds: dict = {}
+    tenant_clause = (
+        "(actor_id IN (SELECT id FROM app.users WHERE tenant_id = CAST(:_tid AS uuid)) "
+        "OR event_scope IN (SELECT 'event:' || id::text FROM app.events WHERE tenant_id = CAST(:_tid AS uuid)))"
+    )
+    clauses.append(tenant_clause)
+    binds["_tid"] = p.tenant_id
+    total_clauses.append(tenant_clause)
+    total_binds["_tid"] = p.tenant_id
     if action:
         clauses.append("action = :action")
         binds["action"] = action
@@ -2433,13 +2450,23 @@ MAX_DISPUTES_PAGE_SIZE = 100
 @router.get("/admin/disputes")
 def list_disputes(
     p: Principal = Depends(require_organizer),
-    limit: int = Query(default=100, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=MAX_DISPUTES_PAGE_SIZE),
     cursor: str | None = None,
+    offset: int = Query(default=0, ge=0),
     status: str | None = None,
     event_id: str | None = None,
     team_id: str | None = None,
 ):
-    """Tenant-scoped dispute list (REM-001) with cursor pagination (REM-028)."""
+    """Tenant-scoped dispute list (REM-001) with cursor pagination (REM-028).
+
+    Offset paging stays available for the admin dashboard (F-C-23): when a
+    cursor is supplied it takes precedence, otherwise the page is computed
+    from ``offset``. The response carries both shapes' metadata.
+    """
+    if event_id is not None and not _is_uuid(event_id):
+        raise ApiError("VALIDATION_ERROR", details={"event_id": "Must be a valid event id."})
+    if team_id is not None and not _is_uuid(team_id):
+        raise ApiError("VALIDATION_ERROR", details={"team_id": "Must be a valid team id."})
     with app_session() as s:
         tid = require_tenant(s, p.tenant_id)
         clauses = ["s.tenant_id = CAST(:tid AS uuid)"]
@@ -2453,21 +2480,29 @@ def list_disputes(
         if team_id:
             clauses.append("d.team_id = CAST(:team_id AS uuid)")
             binds["team_id"] = team_id
+        use_cursor = bool(cursor)
         if cursor:
             try:
                 cur_ts, cur_id = cursor.split(" ", 1)
+                # a tampered cursor must fail as validation, not as a DB cast error
+                uuid.UUID(cur_id)
+                datetime.fromisoformat(cur_ts)
             except ValueError as err:
                 raise ApiError("VALIDATION_ERROR", details={"cursor": "Invalid cursor."}) from err
             clauses.append("(d.created_at, d.id) < (CAST(:cts AS timestamptz), CAST(:cid AS uuid))")
             binds["cts"] = cur_ts
             binds["cid"] = cur_id
+        else:
+            binds["o"] = offset
         rows = (
             s.execute(
                 text(
-                    "SELECT d.id, d.status, d.statement, d.created_at, d.resolved_at, d.resolved_by, "
-                    "s.title, s.receipt_code, d.submission_id, d.id AS _cursor_id "
+                    "SELECT d.id, d.status, d.statement, d.created_at, s.title, s.receipt_code, d.submission_id "
                     "FROM app.disputes d JOIN app.submissions s ON s.id = d.submission_id "
-                    "WHERE " + " AND ".join(clauses) + " ORDER BY d.created_at DESC, d.id DESC LIMIT :n"
+                    "WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY d.created_at DESC, d.id DESC LIMIT :n"
+                    + ("" if use_cursor else " OFFSET :o")
                 ),
                 binds,
             )
@@ -2485,18 +2520,31 @@ def list_disputes(
         ).scalar_one()
     items = [dict(r) for r in rows]
     next_cursor = None
-    if len(items) >= limit:
+    if use_cursor and len(items) >= limit:
         last = items[-1]
-        next_cursor = f"{last['created_at'].isoformat()} {last['_cursor_id']}"
-    for it in items:
-        it.pop("_cursor_id", None)
-    return {"disputes": items, "next_cursor": next_cursor, "total": int(total)}
+        next_cursor = f"{last['created_at'].isoformat()} {last['id']}"
+    return {
+        "disputes": items,
+        "next_cursor": next_cursor,
+        "total": int(total),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 class DisputeResolveIn(BaseModel):
     outcome: str = Field(pattern="^(upheld|rejected)$")
     resolution: str = Field(min_length=3, max_length=2000)
     adjust_points: float | None = None
+
+    @field_validator("adjust_points", mode="before")
+    @classmethod
+    def _adjust_points_not_bool(cls, value: object) -> object:
+        # F-C-06: JSON true/false would coerce to 1.0/0.0; reject the boolean
+        # before Pydantic turns it into a valid-looking number.
+        if isinstance(value, bool):
+            raise ValueError("adjust_points must be a finite number, not a boolean")
+        return value
 
 
 @router.post("/admin/disputes/{dispute_id}/resolve")
@@ -2591,7 +2639,10 @@ def resolve_dispute(
 class ManualAdjustmentIn(BaseModel):
     stage_id: str
     team_id: str
-    points: float
+    # F-C-06: validated as Decimal through _validated_points in the handler;
+    # a float-typed field would coerce JSON true/1 to 1.0 before the boolean
+    # rejection could fire, so the value passes through untyped here.
+    points: object
     reason: str = Field(min_length=3, max_length=1000)
 
 

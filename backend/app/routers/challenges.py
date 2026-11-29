@@ -56,9 +56,11 @@ def _require_released_stage(s, p: Principal) -> dict:
         # starts_at says; the content key is not available until T0. Report
         # 425 so the client can retry at the announced start.
         raise ApiError("KEY_NOT_AVAILABLE")
-    if stage["status"] != "active":
+    # A paused round still serves already-released materials (F-C-01: pause
+    # blocks submissions, not reads); every other state is not in flight.
+    if stage["status"] not in ("active", "paused"):
         raise ApiError("ROUND_NOT_ACTIVE", message="Challenge materials are not released yet.")
-    if starts_at is not None and now < starts_at:
+    if stage["status"] == "active" and starts_at is not None and now < starts_at:
         # Active on paper but the DB clock has not reached starts_at (e.g. a
         # scheduled start that has not fired): the content key is not yet
         # available either. A NULL starts_at means the stage starts when it

@@ -12,6 +12,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
@@ -177,6 +178,30 @@ def create_app() -> FastAPI:
         return response
 
     app.add_exception_handler(ApiError, api_error_handler)
+
+    # Keep the error envelope uniform: FastAPI's default RequestValidationError
+    # body is a bare {"detail": [...]}; wrap it in the same {"error": {...}}
+    # envelope every other error uses so clients (and the frontend error
+    # parser) never see two 422 shapes.
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", "-")
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed.",
+                    "request_id": request_id,
+                    "details": {
+                        "errors": [
+                            {"loc": list(e.get("loc", [])), "type": e.get("type"), "msg": e.get("msg")}
+                            for e in exc.errors()
+                        ]
+                    },
+                }
+            },
+        )
 
     # REM-056: every unhandled 500 gets a request-correlated structured log
     # (request id, route, method, error class) so incident diagnosis does not

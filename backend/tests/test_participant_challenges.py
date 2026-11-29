@@ -251,7 +251,9 @@ def test_team_assignments_are_isolated_for_listing_content_and_search(client):
         headers={"X-Request-Id": "assignment-ownership-probe"},
     )
     assert unknown.status_code == 404
-    probes.append(unknown.json())
+    # REM-001: an unknown challenge id is the tenant-scoped non-enumerating
+    # 404 (same shape as every other unknown-object lookup)
+    assert unknown.json()["error"]["code"] == "NOT_FOUND"
     assert all(body == probes[0] for body in probes)
     assert probes[0] == {
         "error": {

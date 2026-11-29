@@ -219,7 +219,28 @@ def evaluate_level_submission(payload: dict) -> None:
                         )
                 except IntegrityError:
                     # Savepoint rolled back; the outer transaction stays usable.
-                    outcomes[-1] = "duplicate"
+                    # REM-053 correction: record THIS flag's duplicate outcome
+                    # (the previous flag's outcome must stay untouched) and its
+                    # submission_flag_results row so the aggregate status is right.
+                    outcomes.append("duplicate")
+                    session.execute(
+                        text(
+                            "INSERT INTO app.submission_flag_results "
+                            "(id, submission_id, flag_index, outcome, matched_bug_code, "
+                            "location_score, category_score, alias_evidence, claimed_award) "
+                            "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), :idx, 'duplicate', :mbc, :ls, :cs, :ae, false) "
+                            "ON CONFLICT (submission_id, flag_index) DO NOTHING"
+                        ),
+                        {
+                            "id": str(uuid.uuid4()),
+                            "sid": submission_id,
+                            "idx": idx,
+                            "mbc": matched_code,
+                            "ls": round(float(decision.features.location_score), 4),
+                            "cs": round(float(decision.features.category_score), 4),
+                            "ae": round(float(decision.features.alias_evidence), 4),
+                        },
+                    )
                     continue
                 if claimed:
                     claimed_award = True
