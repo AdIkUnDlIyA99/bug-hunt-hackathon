@@ -620,6 +620,14 @@ def test_organizer_participant_listing_supports_search_team_filter_and_paginatio
     assert blank_search.status_code == 422, blank_search.text
     assert blank_search.json()["error"]["code"] == "VALIDATION_ERROR"
 
+    wildcard_search = organizer.get(f"/v1/admin/events/{event_id}/participants?search=%25")
+    assert wildcard_search.status_code == 200, wildcard_search.text
+    assert wildcard_search.json()["total"] == 0
+
+    nul_search = organizer.get(f"/v1/admin/events/{event_id}/participants?search=%00")
+    assert nul_search.status_code == 422, nul_search.text
+    assert nul_search.json()["error"]["code"] == "VALIDATION_ERROR"
+
 
 def test_admin_managed_participant_registration_replaces_invites(client):
     from app.db import app_session

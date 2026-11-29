@@ -1198,6 +1198,8 @@ def list_participants(
         search_term = search.strip() if search is not None else None
         if search is not None and not search_term:
             raise ApiError("VALIDATION_ERROR", details={"search": "Search must not be blank."})
+        if search_term is not None and any(ord(char) < 32 for char in search_term):
+            raise ApiError("VALIDATION_ERROR", details={"search": "Search contains an invalid control character."})
         if team_id is not None:
             try:
                 team_id = str(uuid.UUID(team_id))
