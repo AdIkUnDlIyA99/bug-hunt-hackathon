@@ -640,11 +640,11 @@ def test_release_scores_once_keeps_feedback_hidden_until_release_and_populates_p
             {"id": evaluation_case["stage_id"]},
         )
 
-    evaluator.release_feedback({"stage_id": evaluation_case["stage_id"]})
+    evaluator.release_feedback({"stage_id": evaluation_case["stage_id"], "publish": False})
 
     assert _submission_row(accepted)["feedback_released"] is False
     assert _submission_row(rejected)["feedback_released"] is False
-    assert len([row for row in _ledger(accepted) if row["component"] == "code_review"]) == 1
+    assert len([row for row in _ledger(accepted) if row["component"] == "code_review"]) == 0
     with app_session() as session:
         penalties = session.execute(
             text(
@@ -657,9 +657,9 @@ def test_release_scores_once_keeps_feedback_hidden_until_release_and_populates_p
             text("UPDATE app.stages SET status = :status WHERE id = CAST(:id AS uuid)"),
             {"status": released_status, "id": evaluation_case["stage_id"]},
         )
-    assert penalties == 1
+    assert penalties == 0
 
-    evaluator.release_feedback({"stage_id": evaluation_case["stage_id"]})
+    evaluator.release_feedback({"stage_id": evaluation_case["stage_id"], "publish": True})
 
     assert _submission_row(accepted)["feedback_released"] is True
     assert _submission_row(rejected)["feedback_released"] is True
@@ -701,10 +701,23 @@ def test_leaderboard_refresh_finalizes_release_before_taking_snapshot(evaluation
             {"id": rejected},
         )
         session.execute(
-            text("UPDATE app.stages SET status = 'released' WHERE id = CAST(:id AS uuid)"),
+            text("UPDATE app.stages SET status = 'released', results_published_at = NULL WHERE id = CAST(:id AS uuid)"),
             {"id": evaluation_case["stage_id"]},
         )
 
+    # Snapshot refresh is not allowed to finalize scores or publish an unpublished stage.
+    evaluator.refresh_leaderboard({"stage_id": evaluation_case["stage_id"], "visibility": "public"})
+    assert _submission_row(accepted)["feedback_released"] is False
+    with app_session() as session:
+        assert (
+            session.execute(
+                text("SELECT count(*) FROM app.leaderboard_snapshots WHERE stage_id = CAST(:stage AS uuid)"),
+                {"stage": evaluation_case["stage_id"]},
+            ).scalar_one()
+            == 0
+        )
+
+    evaluator.release_feedback({"stage_id": evaluation_case["stage_id"], "publish": True})
     evaluator.refresh_leaderboard({"stage_id": evaluation_case["stage_id"], "visibility": "public"})
 
     assert _submission_row(accepted)["feedback_released"] is True

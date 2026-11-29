@@ -526,3 +526,78 @@ def test_csv_exports_return_and_persist_exact_event_scoped_content(client):
             ).scalar_one()
         )
     assert exports_after == exports_before == 3
+
+
+def test_post_publication_corrections_queue_deduplicated_public_snapshot_refresh(client):
+    """Dispute and manual corrections on a published stage refresh the public snapshot exactly once."""
+    organizer = _staff(client)
+    admin = _staff(client, "admin@example.com", step_up=True)
+    context = _context()
+
+    from app.db import app_session
+
+    with app_session() as session:
+        submission_id = _insert_submission(session, context, "Post-publication dispute")
+        dispute_id = _insert_dispute(
+            session,
+            context,
+            submission_id,
+            "The published total omits an upheld award.",
+        )
+
+    # Pre-publication corrections do not queue a public refresh: publication
+    # itself enqueues the snapshot after the barrier drains.
+    pre = admin.post(
+        "/v1/admin/adjustments",
+        json={
+            "stage_id": str(context["stage_id"]),
+            "team_id": str(context["team_id"]),
+            "points": 1.5,
+            "reason": "Pre-publication correction",
+        },
+    )
+    assert pre.status_code == 200, pre.text
+    assert "snapshot_refresh_queued" not in pre.json()
+
+    with app_session() as session:
+        session.execute(
+            text(
+                "UPDATE app.stages SET status = 'released', results_published_at = now() "
+                "WHERE id = CAST(:stage AS uuid)"
+            ),
+            {"stage": str(context["stage_id"])},
+        )
+
+    resolved = organizer.post(
+        f"/v1/admin/disputes/{dispute_id}/resolve",
+        json={"outcome": "upheld", "resolution": "Award restored.", "adjust_points": 4.5},
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["snapshot_refresh_queued"] is True
+
+    # A second correction on the same published stage deduplicates against the
+    # still-queued refresh instead of piling up jobs (the flag is only present
+    # when a refresh was actually queued, mirroring the release endpoint).
+    post = admin.post(
+        "/v1/admin/adjustments",
+        json={
+            "stage_id": str(context["stage_id"]),
+            "team_id": str(context["team_id"]),
+            "points": -2.0,
+            "reason": "Post-publication correction",
+        },
+    )
+    assert post.status_code == 200, post.text
+    assert "snapshot_refresh_queued" not in post.json()
+
+    with app_session() as session:
+        refresh_jobs = int(
+            session.execute(
+                text(
+                    "SELECT count(*) FROM app.jobs WHERE kind = 'refresh_leaderboard' "
+                    "AND payload ->> 'stage_id' = :stage AND payload ->> 'visibility' = 'public'"
+                ),
+                {"stage": str(context["stage_id"])},
+            ).scalar_one()
+        )
+    assert refresh_jobs == 1

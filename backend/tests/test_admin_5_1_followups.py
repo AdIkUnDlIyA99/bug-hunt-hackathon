@@ -516,6 +516,11 @@ class TestF_C_12_TestResultsReferences:
         ids = _seed_ids()
         sub = _make_submission()
         _exec(
+            "UPDATE app.stages SET status='active', results_published_at=NULL "
+            "WHERE id=(SELECT stage_id FROM app.submissions WHERE id=CAST(:sub AS uuid))",
+            {"sub": sub},
+        )
+        _exec(
             "INSERT INTO app.award_claims (id, event_id, stage_id, team_id, award_unit_id, submission_id) VALUES "
             "(CAST(:id AS uuid), CAST(:e AS uuid), CAST(:s AS uuid), "
             "(SELECT team_id FROM app.submissions WHERE id = CAST(:sub AS uuid)), 'BUG-01', CAST(:sub AS uuid)) "
@@ -685,6 +690,11 @@ class TestF_C_12_TestResultsReferences:
         oc = _stepped_up(client)
         challenge = _q("SELECT id FROM app.challenge_versions ORDER BY created_at LIMIT 1", one=True)["id"]
         sub = _make_submission(kind="level_report", status="received")
+        _exec(
+            "UPDATE app.stages SET status='active', results_published_at=NULL "
+            "WHERE id=(SELECT stage_id FROM app.submissions WHERE id=CAST(:sub AS uuid))",
+            {"sub": sub},
+        )
         r = oc.post(
             f"/v1/admin/challenges/{challenge}/ground-truth/test-results",
             json={"submission_id": sub, "tests_passed": 2, "tests_total": 2},
@@ -918,7 +928,7 @@ def _ended_stage_id(client: TestClient) -> str:
 
 class TestF_C_15_ReleaseActions:
     def test_evaluate_and_release_are_supported(self, client):
-        oc = _organizer(client)
+        oc = _stepped_up(client)
         stage = _ended_stage_id(client)
         r = oc.post(f"/v1/admin/stages/{stage}/release", json={"action": "evaluate", "reason": "e2e"})
         assert r.status_code == 200, r.text
@@ -926,16 +936,22 @@ class TestF_C_15_ReleaseActions:
             _q("SELECT status FROM app.stages WHERE id = CAST(:s AS uuid)", {"s": stage}, one=True)["status"]
             == "evaluating"
         )
-        assert _q("SELECT 1 FROM app.jobs WHERE kind = 'release_feedback'", one=True)
+        assert not _q("SELECT 1 FROM app.jobs WHERE kind = 'release_feedback'")
         r = oc.post(f"/v1/admin/stages/{stage}/release", json={"action": "release", "reason": "e2e"})
         assert r.status_code == 200, r.text
         assert (
             _q("SELECT status FROM app.stages WHERE id = CAST(:s AS uuid)", {"s": stage}, one=True)["status"]
             == "released"
         )
+        publish_job = _q(
+            "SELECT payload FROM app.jobs WHERE kind='release_feedback' AND payload ->> 'stage_id' = :stage",
+            {"stage": stage},
+            one=True,
+        )
+        assert publish_job["payload"] == {"stage_id": stage, "publish": True}
 
     def test_unknown_action_is_rejected_without_side_effects(self, client):
-        oc = _organizer(client)
+        oc = _stepped_up(client)
         stage = _ended_stage_id(client)
         jobs_before = _q("SELECT count(*) AS n FROM app.jobs", one=True)["n"]
         for bad in ("relese", "publish", "Release", "RELEASE", 12345, None, ""):
@@ -967,7 +983,7 @@ class TestF_C_15_ReleaseActions:
         ), [a["action"] for a in bogus]
 
     def test_missing_action_is_rejected(self, client):
-        oc = _organizer(client)
+        oc = _stepped_up(client)
         stage = _ended_stage_id(client)
         r = oc.post(f"/v1/admin/stages/{stage}/release", json={"reason": "no action"})
         assert r.status_code == 422, r.text
@@ -979,7 +995,7 @@ class TestF_C_15_ReleaseActions:
         assert r.status_code == 403
 
     def test_valid_action_from_wrong_state_is_still_guarded(self, client):
-        oc = _organizer(client)
+        oc = _stepped_up(client)
         stage = _q("SELECT id FROM app.stages WHERE kind='main' ORDER BY ordinal LIMIT 1", one=True)["id"]
         r = oc.post(f"/v1/admin/stages/{stage}/release", json={"action": "evaluate", "reason": "too early"})
         assert r.status_code == 422, r.text  # draft -> evaluate is not a legal transition
