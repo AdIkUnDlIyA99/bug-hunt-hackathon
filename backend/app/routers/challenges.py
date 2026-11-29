@@ -78,13 +78,16 @@ def my_assignments(p: Principal = Depends(get_principal)):
             s.execute(
                 text(
                     "SELECT path, lang, size_bytes, line_count FROM app.challenge_files "
-                    "WHERE challenge_version_id = CAST(:c AS uuid) ORDER BY lower(path), path"
+                    "WHERE challenge_version_id = CAST(:c AS uuid)"
                 ),
                 {"c": str(ch["id"])},
             )
             .mappings()
             .all()
         )
+        # Database collation treats hyphens and dots differently from Python.
+        # Sort here so the participant file tree is deterministic on every host.
+        files = sorted(files, key=lambda f: str(f["path"]).casefold())
     return {
         "assignments": [
             {
