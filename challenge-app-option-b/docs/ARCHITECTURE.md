@@ -2,19 +2,23 @@
 
 ## Layering
 
-Requests flow in one direction; each layer only talks to the one below it.
+nginx fronts the app: it serves `public/` statically and proxies `/api` to
+the FastAPI listener. Behind it, requests flow in one direction; each layer
+only talks to the one below it.
 
 ```text
+nginx                  static public/ and /api reverse proxy
+   |
 public/ (browser)      ES modules, hash router, render helpers
-  |
+   |
 http/routes/           FastAPI APIRouters: parse, guard, delegate, serialize
-  |
+   |
 services/              use cases: validation, authorization, orchestration
-  |
+   |
 domain/                pure rules: hashing, sanitize, slugs, sort whitelist
-  |
+   |
 db/queries/            parameterized SQL only, one module per table
-  |
+   |
 db/client.py           sqlite3 connection + schema init (schema.sql + migrate.py)
 ```
 

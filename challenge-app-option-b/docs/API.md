@@ -1,9 +1,12 @@
 # Marina HTTP API
 
-Base URL: `http://localhost:4173`. All bodies are JSON; all timestamps are
-ISO-8601 UTC strings. Session auth uses the HttpOnly cookie `marina_sid`,
-set by register and login and required where noted. The API is implemented
-with FastAPI route modules under `http/routes/`.
+Base URL: `http://localhost` through the included `nginx.conf`, which serves
+`public/` statically and proxies `/api` to the FastAPI app on
+`127.0.0.1:8081`. When the app runs directly with its config defaults the
+listener is `127.0.0.1:4173` (`MARINA_PORT` overrides the port). All bodies
+are JSON; all timestamps are ISO-8601 UTC strings. Session auth uses the
+HttpOnly cookie `marina_sid`, set by register and login and required where
+noted. The API is implemented with FastAPI route modules under `http/routes/`.
 
 ## Auth
 

@@ -2,9 +2,10 @@
 
 A campus note-sharing app: accounts with sessions, notes across four
 subjects, keyword search, comments, tags, bookmarks, profile statistics,
-a notification digest and an admin corner. The Python server runs on
-FastAPI with SQLite through the standard-library `sqlite3` module, and
-nginx serves the static frontend and proxies the API to it.
+a notification digest and an admin corner. This variant is nginx + FastAPI +
+SQLite: the Python server uses FastAPI with SQLite through the standard
+library `sqlite3` module, nginx serves the static frontend and proxies the
+API to it.
 
 ## Run it
 
