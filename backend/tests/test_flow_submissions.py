@@ -154,7 +154,15 @@ def test_l2_multilocation_flag_matches_cross_file_bug(client):
     # REM-009: team score is redacted until feedback release; ledger + claim visible
     score = p1.get("/v1/team/score").json()
     assert score.get("released") is False
-    assert any(lvl["level_no"] == 2 for lvl in score["levels"])
+    level2 = next(lvl for lvl in score["levels"] if lvl["level_no"] == 2)
+    # The redaction itself needs assertions, not just the flag: in this matched
+    # state (BUG-13 claim + ledger rows > 0) a leak of the point-bearing fields
+    # would pass a `released is False` check alone.
+    assert level2["evaluation_status"] == "not_released"
+    assert level2["components"] == {}
+    assert level2["total"] is None
+    assert level2["score"] is None
+    assert level2["points"] is None
 
 
 def test_team_points_show_completed_level_score_and_cumulative_points(client):

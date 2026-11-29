@@ -89,14 +89,14 @@ async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
     body = {"error": {"code": exc.code, "message": message, "request_id": request_id, "details": exc.details}}
     headers = {"X-Request-Id": request_id}
     # Surface a Retry-After header for the rate-limit / cooldown error codes so
-    # clients (and our own frontend) can honour it (REM-022).  The detail may
-    # be provided by the caller; otherwise fall back to a short fixed window.
-    if exc.code in ("AUTH_RATE_LIMITED", "SUBMISSION_COOLDOWN", "SUBMISSION_CAP_REACHED", "RUN_RATE_LIMITED"):
-        retry_after = exc.details.get("retry_after_s") or exc.details.get("n") or 5
-        try:
+    # clients (and our own frontend) can honour it (REM-022).  Only codes that
+    # carry a real remaining-seconds value emit the header: a per-round cap is
+    # not retryable after an invented five seconds, so a fabricated default
+    # would misrepresent the condition and drive pointless retries.
+    if exc.code in ("AUTH_RATE_LIMITED", "SUBMISSION_COOLDOWN"):
+        retry_after = exc.details.get("retry_after_s")
+        with contextlib.suppress(TypeError, ValueError):
             headers["Retry-After"] = str(int(retry_after))
-        except (TypeError, ValueError):
-            headers["Retry-After"] = "5"
     return JSONResponse(status_code=exc.status, content=body, headers=headers)
 
 

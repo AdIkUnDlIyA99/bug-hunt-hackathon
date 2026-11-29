@@ -100,8 +100,8 @@ Response: `{submission_id, receipt_code, received_at, status:"received", replay,
 | Method, path | Role | Notes |
 | --- | --- | --- |
 | GET `/v1/leaderboard/{stage_id}` | any authenticated | A participant must belong to the exact event and tenant. Before publication (released/final plus non-null `results_published_at`) the response is hidden regardless of leaderboard mode. After publication, `hidden` becomes visible, `frozen` applies `leaderboard_delay_s` (default 600), and `live` serves the newest post-publication snapshot |
-| GET `/v1/results/{stage_id}` | participant | `{released:false,...}` until stage status is released/final and `results_published_at` is non-null, with participant membership scoped to the exact event and tenant. Then: team-scoped ledger breakdown `{released, total, by_component, penalties, entries[{component, kind, points, reason_code, title, receipt_code, matched_bug_code, received_at}]}` |
-| GET `/v1/announcements` | any authenticated | `?limit<=100`, newest first: `[{id, severity, audience, body, author, created_at}]` |
+| GET `/v1/results/{stage_id}` | participant | REM-009: before publication (released/final plus non-null `results_published_at`) the response is a hard 409 `RELEASE_BLOCKED` (never a soft 200), with participant membership scoped to the exact event and tenant (foreign/unknown stage: 404). After publication: team-scoped ledger breakdown `{released, total, by_component, penalties, bonuses, rank, entries[{component, kind, points, reason_code, title, receipt_code, matched_bug_code, received_at}]}` (rank counts teams with a strictly higher stage total, +1) |
+| GET `/v1/announcements` | any authenticated | `?limit<=200&cursor=` (REM-028/034), newest first: `{event_id, announcements:[{id, severity, audience, body, author, created_at}], next_cursor}`; a tampered cursor is a 422 `VALIDATION_ERROR`. Audience is enforced in SQL: participants never receive `staff` rows |
 
 ## 7. Reviewer
 
@@ -149,13 +149,13 @@ Auth as listed; `step_up` column means the route additionally requires a fresh s
 | GET `/v1/admin/events/{id}/live` | organizer | Control room: submission status counts, team/participant counts, job queue `{oldest_queued_age_s, dead_letters, dead_letter_jobs[{id, kind, last_error, updated_at}] (10 most recent)}`, review backlog, stages (including `results_published_at` so published vs pending is distinguishable), health probes, kill-switch state. `participants_online_estimate` is accounts-with-membership, not live presence |
 | GET `/v1/admin/events/{id}/readiness` | organizer | Checklist rows |
 | POST `/v1/admin/events/{id}/readiness/{key}` | organizer | `{state: checked|unchecked|na}`; gates the live transition. Unknown event/key returns 404 |
-| GET `/v1/admin/audit/verify` | organizer | Recomputes the hash chain per scope: `{scope, entries, verified, broken_at|null, intact}` |
+| GET `/v1/admin/audit/verify` | organizer | Recomputes the hash chain, every scope paged in full (no silent truncation): `{scope, scopes_checked, entries, verified, broken_at|null, broken_scope|null, intact}` |
 | GET `/v1/admin/audit` | organizer | `?limit<=500&action=`; newest first, no actor_id in the listing projection |
 | GET `/v1/admin/events/{id}/export/{kind}` | organizer | `kind = results|submissions|ledger`; returns `{filename, content}` CSV text, computed on demand |
 | GET `/v1/admin/disputes` | organizer | `?event_id=&limit=50&offset=0`; limit 1..100, newest first with deterministic ID tiebreak. Returns `{disputes, total, limit, offset}`; the organizer console pages through results with Load more |
 | POST `/v1/admin/disputes/{id}/resolve` | organizer | `{outcome: upheld|rejected, resolution, adjust_points?}`; adjustments must be finite and within the ledger numeric range. Upheld with `adjust_points` appends a `DISPUTE_UPHELD` ledger adjustment (never mutates old entries, DAT-05) and, when the stage is already published, queues a deduplicated public leaderboard refresh (`snapshot_refresh_queued`) |
 | POST `/v1/admin/adjustments` | admin + step-up | `{stage_id, team_id, points (nonzero, +/-10000 max), reason<=1000}` -> `MANUAL` ledger adjustment; stage and team must belong to the same event; when the stage is already published a deduplicated public leaderboard refresh is queued (`snapshot_refresh_queued`); audit scope `scoring` |
-| POST `/v1/admin/submissions/{submission_id}/rescore` | organizer + step-up | 202; re-runs the deterministic evaluator (REM-007 answer-pack slice): `{reason (3..500)}`; requires a decided or ledgered submission and a frozen challenge; audited `scoring.rescore_requested`; returns `{ok, submission_id}` and enqueues the evaluation job. Error: 409 `RESCORE_NOT_AVAILABLE` |
+| POST `/v1/admin/submissions/{submission_id}/rescore` | organizer + step-up | 202; re-runs the deterministic evaluator (REM-007 answer-pack slice): `{reason (3..500)}`; requires a terminal submission (matched_auto / duplicate / rejected_auto / decided / ledgered / disputed) of kind `bug_report` on a stage whose results are not yet published (published-stage corrections use reversal entries instead); audited `scoring.rescore_requested`; returns `{ok, submission_id}` and enqueues the evaluation job. Error: 409 `RESCORE_NOT_AVAILABLE` (non-terminal status, non-bug_report kind, or published stage) |
 | GET `/v1/admin/system/health` | organizer | DB probes, job counts by status, oldest queued age, profile, kill switches |
 | GET `/v1/ops/flags` | staff | Runtime feature flags: `{flags:[{name, description, overlay_enabled, ceiling_enabled, effective_enabled, reason, changed_at, ceiling_setting}]}`; effective = runtime overlay AND environment ceiling |
 | POST `/v1/admin/ops/flags/{name}` | admin + step-up | `{enabled: bool, reason: 1..500}` -> flips one runtime kill switch; audited (`ops.flag_changed`); enabling a flag whose environment ceiling denies it returns 422 `FEATURE_FLAG_INVALID` (flips can only disable). Flags: `flag_runner_enabled`, `flag_ai_assessment_enabled`, `flag_auto_submit_enabled`, `flag_submissions_enabled`, `flag_disputes_enabled`, `flag_hidden_tests_enabled`. API processes see a flip within 5 s; the worker on its next cycle |
@@ -176,7 +176,7 @@ The API uses the following stable response codes:
 - Feature flags and kill switches: `FEATURE_FLAG_INVALID` (422), `SUBMISSIONS_DISABLED` (503), `DISPUTES_DISABLED` (503).
 - Internal: `INTERNAL_ERROR` (500).
 
-The four-level flow codes above are raised by the corresponding server-side repository, gate, submit, and artifact validations. `RUNNER_UNAVAILABLE` is raised by the disabled runner endpoints; `SERVICE_DEGRADED` is raised by artifact-storage failure handling. `RUN_RATE_LIMITED`, `RUN_LANGUAGE_UNSUPPORTED`, `KEY_NOT_AVAILABLE`, `FLAG_INVALID`, and `FLAG_ALREADY_SUBMITTED` remain compatibility codes not raised by current routes. CTF flag submissions use the generic submission path and return the ordinary submission receipt; invalid/duplicate outcomes are represented in evaluator state and remain hidden until publication.
+The four-level flow codes above are raised by the corresponding server-side repository, gate, submit, and artifact validations. `RUNNER_UNAVAILABLE` is raised by the disabled runner endpoints; `SERVICE_DEGRADED` is raised by artifact-storage failure handling. `KEY_NOT_AVAILABLE` is raised by challenge-file reads while a stage is armed or active before its `starts_at` (armed/pre-start reads are 425 so a cached SPA does not mislead during setup); `RUN_RATE_LIMITED`, `RUN_LANGUAGE_UNSUPPORTED`, `FLAG_INVALID`, and `FLAG_ALREADY_SUBMITTED` remain compatibility codes not raised by current routes. CTF flag submissions use the generic submission path and return the ordinary submission receipt; invalid/duplicate outcomes are represented in evaluator state and remain hidden until publication. CTF flag intake shares the report caps and cooldown configuration (`max_flags_per_round` falls back to `max_reports_per_round`; REM-058).
 
 Rate limiting is an in-process sliding-window bucket keyed by identity (`deps.rate_limit`, NET-01 identity keys, SEC-07 caveat: per-replica, resets on restart). `max_concurrent_requests_per_user` exists in `config.py` but no middleware enforces it yet.
 
@@ -199,7 +199,7 @@ admin boundary.
 | GET `/v1/progress` | participant | Pointer, per-level statuses, teammates, repo choice, live gates |
 | GET `/v1/team` | auth | Team, members with lead badge, per-level statuses, locked option |
 | POST `/v1/team/repo-lock` | participant (lead only) | `{option, confirm:true}` + `Idempotency-Key`; 403 non-lead, 409 `REPO_ALREADY_LOCKED` on conflicting choice, idempotent replay |
-| GET `/v1/team/score` | auth | Cumulative `points` plus per-level `points`, evaluation `score`, `max_points`, and `evaluation_status` (`not_released`, `not_submitted`, `evaluating`, `complete`). Points include every ledger entry; level score excludes `ctf_bonus`. Legacy `total` remains an alias for points, and `released_total` keeps its existing release-gated meaning |
+| GET `/v1/team/score` | auth | Cumulative `points` plus per-level `points`, evaluation `score`, `max_points`, and `evaluation_status` (`not_released`, `not_submitted`, `evaluating`, `complete`). REM-009: point-bearing fields (`total`, `points`, `score`, per-level `total`/`points`/`score`, `components`) are `null` until that stage's results are published, never zero. Points include every ledger entry; level score excludes `ctf_bonus`. Legacy `total` remains an alias for points, and `released_total` keeps its existing release-gated meaning |
 | GET `/v1/repo/tree`, GET `/v1/repo/files/{path}` | participant | Read-only delivery of the team's locked option only; path traversal rejected; levels above the pointer are 409 |
 | POST `/v1/uploads` | participant | `.zip/.diff/.patch` staging for the current level; central-directory-only ZIP inspection (no extraction in the API process): absolute paths, `..`, duplicate names, symlink/device entries, entry-count and decompression caps rejected |
 | POST `/v1/runs`, GET `/v1/runs/{id}` | participant | Runner disabled (ADR-010): 503 `RUNNER_UNAVAILABLE`; saving and submission continue |
@@ -231,18 +231,26 @@ here so integrators use the current shapes (REM-052):
   `total`/`points` (and per-level `total`/`points`/`score`) are nullable:
   they are `null` until the corresponding stage's feedback is released
   (REM-009 redaction), not zero.
-- The review queue, announcements, and several admin lists (events,
-  participants, audit entries, disputes) now return
-  `{items..., next_cursor, total}` cursor-paginated envelopes instead of
-  plain arrays.
-- `GET /v1/results/{stage_id}` includes `rank` (REM-049: own-team rank among
-  released stage totals).
+- The review queue and several admin lists (events, participants, audit
+  entries, disputes) now return cursor-paginated envelopes
+  (`{items..., next_cursor}`; the review queue also carries `total`, the
+  announcements envelope is `{event_id, announcements, next_cursor}` and
+  the disputes list keeps offset paging when no cursor is supplied)
+  instead of plain arrays. A malformed cursor is a 422
+  `VALIDATION_ERROR`, not a 500.
+- `GET /v1/results/{stage_id}` before publication is a hard 409
+  `RELEASE_BLOCKED` (REM-009 fail-closed gate), and after publication
+  includes `rank` (REM-049: own-team rank among released stage totals).
 - `/v1/state`, `/v1/config` and the leaderboard support ETag/`If-None-Match`
   conditional requests: an unchanged payload short-circuits to `304` with an
   empty body (REM-055).
-- A minimum-client-version gate exists at app startup: requests carrying a
-  `X-Client-Version` header below `minimum_client_version` (config) are
-  rejected before routing (REM-075).
+- Rate-limit and cooldown 429s (`AUTH_RATE_LIMITED`, `SUBMISSION_COOLDOWN`)
+  carry a `Retry-After` response header with the real remaining seconds
+  (REM-022); cap errors carry no invented retry hint.
+- A minimum-client-version gate is enforced by middleware on `/v1` requests
+  when `minimum_client_version` is set: requests carrying an
+  `X-Client-Version` header below the minimum, or omitting the header
+  entirely, are rejected with 426 `CLIENT_VERSION_UNSUPPORTED` (REM-075).
 
 The publication marker is added by `0011_stage_results_publication.sql`. Do not backfill legacy released stages from `feedback_released`; the prior release path could expose incomplete results. Participants remain hidden until an explicit release succeeds and the worker commits `results_published_at`.
 

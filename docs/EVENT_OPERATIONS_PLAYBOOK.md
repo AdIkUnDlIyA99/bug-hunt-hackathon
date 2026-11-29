@@ -210,6 +210,29 @@ verify it against Submissions in the exports or the admin views rather than
 guessing; receipt codes are HMAC-derived from the submission id and received
 time, so the desk can confirm a filing happened at a claimed time.
 
+## 5a. Emergency kill switches (runtime flags, REM-036)
+
+When intake itself is the problem (a submission flood, a broken flow), the
+runtime overlay flags disable a capability without an API restart and without
+touching the clock. Every flip is admin + step-up + reason and is audited
+(`ops.flag_changed`).
+
+- Disable ALL participant submission intake: `POST /v1/admin/ops/flags/flag_submissions_enabled`
+  with `{"enabled": false, "reason": "<incident code>"}`. This gates both
+  `/v1/submissions` (bug reports and CTF flags) and `/v1/levels/{n}/submit`;
+  participants see 503 `SUBMISSIONS_DISABLED`.
+- Disable dispute intake: `flag_disputes_enabled`. Disable the deadline
+  auto-submit scanner: `flag_auto_submit_enabled` (use only with a
+  compensating manual plan; missed levels stay `missed`). Disable hidden
+  functional tests: `flag_hidden_tests_enabled`.
+- Inspect current state: `GET /v1/ops/flags` (staff). The API applies a flip
+  within 5 seconds; the worker on its next scan cycle.
+- To restore, flip back on (the overlay can only disable what the environment
+  allows - it can never grant a capability the env denies).
+- Environment-level ceilings (`RUNNER_ENABLED`, `AI_ASSESSMENT_ENABLED`,
+  `TELEMETRY_ENABLED`, all default false) still need a restart and can only
+  ever disable.
+
 ## 6. Pause, resume, extend
 
 All via Stage control with a reason code. Effects are server side and

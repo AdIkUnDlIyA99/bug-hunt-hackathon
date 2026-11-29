@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-11-22
+Status: describes the implementation as of 2026-11-29
 
 # Backup and Recovery
 
@@ -131,7 +131,7 @@ Base backup + WAL archiving (pg_basebackup + WAL-G style):
 
 Audit-chain external anchoring (REM-018):
 
-- [ ] Export checkpoints on an interval: `psql -h <DB_HOST> -d <DB_NAME> -c "SELECT scope, seq, hash FROM audit.entries ORDER BY seq"` (per scope, plus chain head) to `<CHECKPOINT_BUCKET>` with object retention; sign with a key kept off-box.
+- [ ] Export checkpoints on an interval: `psql -h <DB_HOST> -d <DB_NAME> -c "SELECT event_scope, seq, hash FROM audit.entries ORDER BY event_scope, seq"` (per scope, plus chain head) to `<CHECKPOINT_BUCKET>` with object retention; sign with a key kept off-box.
 - [ ] Run the verifier against the last exported checkpoint and compare with the live chain prefix.
 
 Restore rehearsal (the measurement step that replaces section 5's UNRUN):

@@ -61,7 +61,10 @@ Steps:
 Environment variables (all optional in dev, see `backend/app/config.py`):
 
 - `DATABASE_URL_APP`, `DATABASE_URL_GT`, `JWT_SECRET`, `ENVIRONMENT`, `FRONTEND_ORIGIN`, `PROFILE`.
-- Kill switches: `RUNNER_ENABLED` / `AI_ASSESSMENT_ENABLED` / `TELEMETRY_ENABLED` (all default false).
+- Kill-switch ceilings: `RUNNER_ENABLED` / `AI_ASSESSMENT_ENABLED` / `TELEMETRY_ENABLED` (all default false).
+- `EVALUATOR_SPLIT`: required to be `1` for any `ENVIRONMENT=production` boot (pre-split acknowledgment, see SECURITY_ARCHITECTURE Section 13 and KNOWN_GAPS item 9).
+- `MINIMUM_CLIENT_VERSION`: when set, `/v1` requests from clients older than this version (or sending no `X-Client-Version` header) are rejected with 426 `CLIENT_VERSION_UNSUPPORTED`; empty means the gate is off.
+- `HIDDEN_TEST_RUNNER_PATH`: optional external runner executable for hidden functional tests (REM-043; leave unset to disable the runner).
 - A `.env` file next to the backend is read by pydantic-settings.
 
 ## 2. D1: OCI Always Free VM deployment (procedure; artifacts to be created)
@@ -124,7 +127,7 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 ## Worker lifecycle (REM-052 note)
 
 - Worker leader election: the deadline auto-submit scan is guarded by a session-level `pg_try_advisory_lock` on a fixed key (REM-021), so with N workers running only the elected leader runs the singleton scan; the others skip it. No external scheduler is required.
-- Graceful shutdown drain: on SIGTERM/SIGINT the worker stops claiming new jobs, lets in-flight work finish (REM-070), requeues its own still-running leases once (`db.requeue_owned_leases`, keyed on the `lease_owner` column set by `jobs.claim_next` - migration 0008), then exits cleanly. Use a normal `SIGTERM` when restarting the worker under systemd (`TimeoutStopSec` should exceed the longest job).
+- Graceful shutdown drain: on SIGTERM/SIGINT the worker stops claiming new jobs, lets in-flight work finish (REM-070), requeues its own still-running leases once (`db.requeue_owned_leases`, keyed on the `lease_owner` column set by `jobs.claim_next` - migration 0012), then exits cleanly. Use a normal `SIGTERM` when restarting the worker under systemd (`TimeoutStopSec` should exceed the longest job).
 - GT credential boundary (REM-002): running pre-split (API and worker on the same host with GT credentials) must be explicitly acknowledged with `EVALUATOR_SPLIT=1` in the environment; otherwise startup refuses. See `docs/SECURITY_ARCHITECTURE.md` section 13.
 
 ## 3. Event-day launch sequence
@@ -158,11 +161,11 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 
 ## 4. Rollback and kill switches
 
-- Kill switches are environment-level (`config.py`):
-  - `runner_enabled=False` (Run panel absent; ADR-010 fallback).
-  - `ai_assessment_enabled=False` (DEC-13).
-  - `telemetry_enabled=False`.
-  - Set them via env and restart the API process; `GET /v1/admin/system/health` reflects the current state. There is no hot-toggle endpoint by design.
+- Kill switches are environment-level ceilings (`config.py`) plus a runtime overlay (REM-036):
+  - Environment ceilings (restart to change; can only ever disable): `runner_enabled=False` (Run panel absent; ADR-010 fallback), `ai_assessment_enabled=False` (DEC-13), `telemetry_enabled=False`.
+  - Runtime overlay flags (no restart; admin + step-up + reason, every flip audited): `flag_submissions_enabled`, `flag_disputes_enabled`, `flag_auto_submit_enabled`, `flag_hidden_tests_enabled`, `flag_runner_enabled`, `flag_ai_assessment_enabled`. Flip with `POST /v1/admin/ops/flags/{name}` (body `{"enabled": false, "reason": "..."}`), inspect with `GET /v1/ops/flags`. The API picks a change up within 5 seconds; the worker on its next scan cycle. The overlay can only disable a capability the environment allows, never grant one.
+  - `flag_submissions_enabled` gates ALL participant submission intake: `/v1/submissions` (bug reports and CTF flags) and `/v1/levels/{n}/submit`.
+  - `GET /v1/admin/system/health` reflects the current state.
 - Stage transitions are forward-only: there is no un-release or un-end.
   - Containment is process-level: scores are ledger-derived, so corrections are appended disputes/adjustments (`DISPUTE_UPHELD`, `MANUAL`), never mutations.
   - Announce via a `critical` announcement and follow the scoring-correction runbook entry (master guide runbook list).

@@ -129,7 +129,7 @@ enforce the blocking ones).
     controlled channel. The REM-004 proposal, its tests and its doc wording
     were reverted to the owner's version during the catch-up merge.
 17. REM-036 (MEDIUM, code slice shipped): runtime kill switches are the
-    `app.feature_flags` table (migration 0010) with a strict allow-list, a
+    `app.feature_flags` table (migration 0014) with a strict allow-list, a
     fail-closed environment ceiling per flag, a 5-second per-process read
     cache, staff view (`GET /v1/ops/flags`) and an admin + step-up + reason +
     audited flip. Still open (owner/external): a telemetry flag (no /metrics
@@ -163,13 +163,20 @@ enforce the blocking ones).
     ownership-scoped everywhere (refresh, logout, `DELETE /v1/me/sessions/{id}`)
     with a two-user regression test (`tests/test_auth_session_ownership.py`).
     Full WebAuthn-bound session tokens remain future hardening.
-23. REM-021 worker leader election (audit note, correctness depends on pool
-    behavior): the deadline scan holds its `pg_try_advisory_lock` on an
-    arbitrary pooled connection that is returned to the pool rather than held
-    on a dedicated checkout for the whole worker lifetime. This is correct
-    while the worker stays single-threaded with SQLAlchemy's LIFO pool (the
-    same connection is handed back), but a threaded handler or pool change
-    would break re-election. Moving the lock to a dedicated connection (and
-    releasing it on shutdown) is tracked here rather than risked in this
-    merge; the failure mode is "no worker runs the scan", which is loud and
-    observable in the job queue, not silent corruption.
+23. REM-021 worker leader election (shipped, then hardened): the deadline
+    scan holds its `pg_try_advisory_lock` on a DEDICATED AUTOCOMMIT connection
+    checked out for the whole worker lifetime (worker.py), released explicitly
+    via `pg_advisory_unlock` plus close on graceful shutdown (a pooled close()
+    alone returns the connection to the pool WITHOUT ending the session, so
+    the lock would survive it). The lock connection is liveness-probed each
+    cycle and re-acquired after a DB restart or network drop. Leadership
+    acquire/release is logged at INFO, and `GET /health?detail=full` exposes
+    `scheduler_leader_lock` ("held" / "free") so a dead scheduler is
+    distinguishable from an idle one. Remaining gap: no automated worker
+    lifecycle test covers SIGTERM drain end-to-end.
+24. REM-042 (practice environment, deferred by design): a persistent
+    post-event practice environment is intentionally not built. The deferral
+    is recorded here per the finding's residual note: reopening the platform
+    for practice requires a supervised dry run first (fresh event preset,
+    restricted credentials, no live GT writes) before any public exposure.
+    Owner: event organizers; revisit after the live event.

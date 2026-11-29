@@ -53,8 +53,9 @@ version when you accept the rules inside the lobby.
 ## 3. The main task
 
 The competition runs as four levels on the platform (Level 1 explain, Level 2
-flags, Level 3 fix, Level 4 report); your team advances through them in
-order, with no backtracking.
+trace, Level 3 fix, Level 4 report); your team advances through them in
+order, with no backtracking. The two CTF bonus flags are separate from the
+levels and are described in section 7.
 
 1. Every team receives the same preconfigured full-stack application with
    intentionally planted defects (the Papyrus campus notes app: Node.js,

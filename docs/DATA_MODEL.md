@@ -10,7 +10,7 @@ Source of truth: the ordered SQL files in `backend/migrations/`, applied by `scr
 - Migrations always run as `PGUSER=pgadmin` (database owner). Runtime roles (`app_api`, `gt_admin`) never migrate; DDL grants are established by `scripts/dev_db.sh` plus migration ownership.
 - The migration sequence is `0001_init.sql`, `0002_score_ledger_immutable.sql`, `0003_four_level_flow.sql`, `0004_stage_ordinal_unique.sql`, `0005_ground_truth_flag_keys.sql`, `0005_ledger_award_unique.sql`, `0006_remove_legacy_account_tokens.sql`, `0007_remove_account_status.sql`, `0008_drop_team_status.sql`, `0009_scoring_pipeline.sql`, `0010_gt_bug_level.sql`, `0011_stage_results_publication.sql`, `0012_jobs_lease_owner.sql`, `0013_artifact_status_check.sql`, and `0014_feature_flags.sql`. The two `0005_*` files are separate, filename-tracked migrations and run in lexicographic filename order. The seed script (`backend/seed.py`) is data, not DDL, and is dev/test-only.
 
-## 2. Schema `app` (32 tables, participant/admin domain)
+## 2. Schema `app` (41 tables, participant/admin domain)
 
 Readable and writable by `app_api` and `gt_admin`.
 
@@ -56,7 +56,8 @@ Readable and writable by `app_api` and `gt_admin`.
 
 ### Platform machinery
 
-- `jobs`: `kind VARCHAR(40)`, `payload JSONB`, `status VARCHAR(12) DEFAULT 'queued'` (queued | running | done | dead), `attempts DEFAULT 0`, `max_attempts DEFAULT 5`, `run_after`, `lease_until` (120 s claim lease), `last_error TEXT`, `updated_at`. Indexes: status, `(status, run_after)` (claim path), kind.
+- `jobs`: `kind VARCHAR(40)`, `payload JSONB`, `status VARCHAR(12) DEFAULT 'queued'` (queued | running | done | dead), `attempts DEFAULT 0`, `max_attempts DEFAULT 5`, `run_after`, `lease_until` (120 s claim lease), `lease_owner` (migration 0012: worker id holding the current lease, NULL when pending/done), `last_error TEXT`, `updated_at`. Indexes: status, `(status, run_after)` (claim path), kind.
+- `feature_flags` (migration 0014): runtime kill-switch overlay `name` (allow-listed catalog), `enabled`, `reason`, `changed_by`, `changed_at`, `expires_at`. Effective value is overlay AND the fail-closed environment ceiling; writes only via the audited admin step-up endpoint.
 - `outbox_events`: `event_type`, `payload JSONB`, `delivered_at`, `attempts`. Index on event_type.
 - `announcements`: `event_id FK`, `severity DEFAULT 'info'`, `audience DEFAULT 'all'`, `body TEXT`, `created_by FK`. Index on event.
 - `readiness_items`: `event_id`, `key`, `label`, `state DEFAULT 'unchecked'` (checked | unchecked | na), `owner`, `note`, `checked_at`, `UNIQUE (event_id, key)`. Seed installs 8 items (load test, gt isolation, backup/restore, pen test, challenge audit, dry run, rules published, runbooks); any unchecked row blocks the live transition.
@@ -84,7 +85,8 @@ section 2 (app_api/gt_admin/scheduler).
   concurrency like `drafts`.
 - `submission_artifacts`: immutable artifact metadata (kind zip/diff/patch,
   sha256, size, entry count, uncompressed size, private storage key,
-  staged->submitted status) bound to a submission at submit time. Bytes live
+  status staged|submitted|used|abandoned - migration 0013 widened the CHECK)
+  bound to a submission at submit time. Bytes live
   behind the storage adapter (`app/storage.py`), never in the database.
 - `team_members.is_lead`: explicit lead flag (one true row per team); teams
   created before the flag fall back to the deterministic lowest joined_at

@@ -133,7 +133,7 @@ def requeue_owned_leases(session: Session, worker_id: str) -> int:
     until lease expiry; retries are safe because job handlers are idempotent
     (REM-053). Column names follow the repo schema ('queued', lease_until).
     Selectivity is the lease_owner column recorded by claim_next (jobs.py);
-    migration 0008 (REM-021/070) adds it.
+    migration 0012 (REM-021/070) adds it.
     """
     res = session.execute(
         text(

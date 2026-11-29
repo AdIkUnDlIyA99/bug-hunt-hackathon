@@ -77,11 +77,15 @@ def _finalize_preflight(session, event_id: str) -> tuple[bool, list[str]]:
     substitute because a blocker can appear between preview and commit.
     """
     blockers: list[str] = []
+    # Review items are open -> claimed -> decided; 'in_review' is a submission
+    # status, not a review-item status, so counting IN ('open','in_review')
+    # let a claimed (assigned but undecided) item through. Anything not yet
+    # decided blocks finalization, matching jobs.stage_release_blockers.
     open_reviews = session.execute(
         text(
             "SELECT count(*) FROM app.review_items ri "
             "JOIN app.submissions s ON s.id = ri.submission_id "
-            "WHERE s.event_id = CAST(:e AS uuid) AND ri.status IN ('open','in_review')"
+            "WHERE s.event_id = CAST(:e AS uuid) AND ri.status <> 'decided'"
         ),
         {"e": event_id},
     ).scalar_one()
@@ -480,9 +484,13 @@ def list_events(
             clauses.append("e.status = :status")
             binds["status"] = status
         if cursor:
-            # cursor is "<created_at_iso> <uuid>"; older rows only.
+            # cursor is "<created_at_iso> <uuid>"; older rows only.  Fragments
+            # are validated before the SQL CAST (REM-028): a tampered cursor
+            # must fail as 422 VALIDATION_ERROR, not surface as a 500.
             try:
                 cur_ts, cur_id = cursor.split(" ", 1)
+                uuid.UUID(cur_id)
+                datetime.fromisoformat(cur_ts)
             except ValueError as err:
                 raise ApiError("VALIDATION_ERROR", details={"cursor": "Invalid cursor."}) from err
             clauses.append("(e.created_at, e.id) < (CAST(:cts AS timestamptz), CAST(:cid AS uuid))")
@@ -2123,7 +2131,12 @@ def rescore_submission(submission_id: str, body: RescoreIn, request: Request, p:
     The submission must be in a terminal state (matched_auto / duplicate /
     rejected_auto / decided / ledgered / disputed). Non-terminal submissions
     are still being processed by the live pipeline and are rejected with
-    ``RESCORE_NOT_AVAILABLE`` so an admin cannot race the evaluator.
+    ``RESCORE_NOT_AVAILABLE`` so an admin cannot race the evaluator. Only
+    ``bug_report`` submissions on an unpublished stage qualify: the V1
+    evaluator re-runs classic bug reports only (level kinds go through
+    ``evaluate_level_submission``), and it refuses to touch a stage whose
+    results are already published, so resetting such a submission would
+    strand it in ``received`` with its verdict wiped.
     """
     reason = _require_reason(body.reason)
     with app_session() as s:
@@ -2132,6 +2145,22 @@ def rescore_submission(submission_id: str, body: RescoreIn, request: Request, p:
             raise ApiError(
                 "RESCORE_NOT_AVAILABLE",
                 details={"status": sub["status"]},
+            )
+        if sub["kind"] != "bug_report":
+            raise ApiError(
+                "RESCORE_NOT_AVAILABLE",
+                details={
+                    "kind": sub["kind"],
+                    "reason": "Only bug_report submissions can be re-run by the V1 evaluator.",
+                },
+            )
+        if sub["results_published_at"] is not None:
+            raise ApiError(
+                "RESCORE_NOT_AVAILABLE",
+                details={
+                    "published": True,
+                    "reason": "Stage results are already published; use a reversal entry instead.",
+                },
             )
         # Reset the submission to a re-evaluatable state and re-enqueue the
         # deterministic evaluator. The evaluator is idempotent for already-awarded

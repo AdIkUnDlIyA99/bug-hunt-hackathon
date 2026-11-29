@@ -977,7 +977,12 @@ def test_audit_list_filters_and_verify_reports_an_intact_chain(client):
 
     with app_session() as session:
         expected = int(session.execute(text("SELECT count(*) FROM audit.entries")).scalar_one())
-    assert verified.json()["entries"] == min(expected, 5000)
+
+    # REM-017: verify recomputes every scope's chain in batches, so the full
+    # log (not only a capped prefix) is recomputed: entries == verified == row
+    # count, regardless of how large the log has grown.
+    assert verified.json()["entries"] == expected
+    assert verified.json()["verified"] == expected
 
 
 def test_system_health_reports_real_database_and_queue_state(client):

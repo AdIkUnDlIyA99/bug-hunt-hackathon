@@ -29,6 +29,12 @@ from .errors import ApiError
 from .jobs import handler
 from .routers.levels import MAX_LOCATIONS, FlagIn, _compute_diff_from_draft, _stage_computed_diff, _validate_flag
 
+# REM-021: fixed key for the singleton-scheduler pg advisory lock. Every
+# worker uses the same constant so exactly one of them holds the scheduler
+# lock at any moment; the API health probe also reads it (via pg_locks) to
+# report whether a leader is elected.
+AUTO_SUBMIT_LEADER_LOCK_KEY = 425542913
+
 
 def _expired_levels(session) -> list[dict]:
     rows = (

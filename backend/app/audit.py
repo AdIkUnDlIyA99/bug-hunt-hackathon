@@ -98,49 +98,66 @@ def audit_verify(session: Session, event_scope: str | None = None, limit: int = 
     When ``event_scope`` is None (the new default) we verify EVERY scope so a
     break in a per-event scope is not silently missed (REM-017).  Passing an
     explicit scope retains the original single-scope behaviour.
+
+    Each scope is verified in batches of ``limit`` entries keyed on ``seq``:
+    a single ordered ``LIMIT`` across all scopes would silently report a
+    verified prefix as ``intact`` while the tail of a long scope was never
+    checked.  ``entries`` is the total row count, ``verified`` the number of
+    recomputed links, so ``intact and verified < entries`` can never happen.
     """
-    scopes_clause = "" if event_scope is None else "WHERE event_scope = :s"
-    binds: dict = {"n": limit}
-    if event_scope is not None:
-        binds["s"] = event_scope
-    rows = session.execute(
-        text(
-            "SELECT id, event_scope, seq, actor_id, actor_role, action, entity_type, entity_id, "  # nosec B608  # scopes_clause is "" or "WHERE event_scope = :s"; scope value bound via :s, row count via :n
-            "request_id, details, prev_hash, hash FROM audit.entries "
-            f"{scopes_clause} ORDER BY event_scope, seq LIMIT :n"
-        ),
-        binds,
-    ).all()
-    # Group by scope so the chain resets at each scope boundary.
-    by_scope: dict[str, list] = {}
-    for r in rows:
-        by_scope.setdefault(r.event_scope, []).append(r)
+    if event_scope is None:
+        scope_names = [r[0] for r in session.execute(text("SELECT DISTINCT event_scope FROM audit.entries")).all()]
+        reported_scope = "all"
+    else:
+        scope_names = [event_scope]
+        reported_scope = event_scope
 
     scopes_checked = 0
     broken_at: str | None = None
     broken_scope: str | None = None
     checked_total = 0
-    for scope, scoped_rows in by_scope.items():
+    entries_total = 0
+    for scope in scope_names:
         scopes_checked += 1
+        entries_total += int(
+            session.execute(
+                text("SELECT count(*) FROM audit.entries WHERE event_scope = :s"), {"s": scope}
+            ).scalar_one()
+        )
         prev = "GENESIS"
-        for r in scoped_rows:
-            material = (
-                f"{prev}|{r.actor_id}|{r.actor_role}|{r.action}|{r.entity_type}|{r.entity_id}|"
-                f"{r.request_id}|{json.dumps(r.details, sort_keys=True, separators=(',', ':'), default=str)}"
-            )
-            expected = sha256_hex(material)
-            if expected != r.hash:
-                broken_at = str(r.id)
-                broken_scope = scope
+        after_seq = -1
+        while True:
+            rows = session.execute(
+                text(
+                    "SELECT id, seq, actor_id, actor_role, action, entity_type, entity_id, "
+                    "request_id, details, prev_hash, hash FROM audit.entries "
+                    "WHERE event_scope = :s AND seq > :after ORDER BY seq LIMIT :n"
+                ),
+                {"s": scope, "after": after_seq, "n": limit},
+            ).all()
+            if not rows:
                 break
-            prev = r.hash
-            checked_total += 1
+            for r in rows:
+                material = (
+                    f"{prev}|{r.actor_id}|{r.actor_role}|{r.action}|{r.entity_type}|{r.entity_id}|"
+                    f"{r.request_id}|{json.dumps(r.details, sort_keys=True, separators=(',', ':'), default=str)}"
+                )
+                expected = sha256_hex(material)
+                if expected != r.hash:
+                    broken_at = str(r.id)
+                    broken_scope = scope
+                    break
+                prev = r.hash
+                after_seq = int(r.seq)
+                checked_total += 1
+            if broken_at or len(rows) < limit:
+                break
         if broken_at:
             break
     return {
-        "scope": event_scope if event_scope is not None else "all",
+        "scope": reported_scope,
         "scopes_checked": scopes_checked,
-        "entries": len(rows),
+        "entries": entries_total,
         "verified": checked_total,
         "broken_at": broken_at,
         "broken_scope": broken_scope,

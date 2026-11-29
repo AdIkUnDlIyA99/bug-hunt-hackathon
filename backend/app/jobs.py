@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
@@ -21,7 +22,7 @@ from .db import app_session, uuid7
 
 RETRY_BACKOFF_S = [10, 60, 300, 900]
 
-# REM-021/070: stable worker identity for lease ownership (migration 0008).
+# REM-021/070: stable worker identity for lease ownership (migration 0012).
 # hostname:pid is unique per process on one host and readable in logs; jobs
 # claimed by this process record it so graceful shutdown can requeue exactly
 # this worker's still-running leases (db.requeue_owned_leases).
@@ -147,7 +148,7 @@ def claim_next(session: Session, *, lease_s: int = 120, kinds: list[str] | None 
             text(
                 # The only dynamic SQL fragment is one of two fixed literals
                 # ("AND kind = ANY(:kinds)" or ""); every value crosses only as a bind parameter.
-                # lease_owner (REM-021/070, migration 0008) records this worker as the
+                # lease_owner (REM-021/070, migration 0012) records this worker as the
                 # lease holder so shutdown can requeue exactly its own running jobs.
                 "UPDATE app.jobs SET status='running', lease_until = :lease, lease_owner = :worker, "
                 "attempts = attempts + 1, updated_at = :now "  # nosec B608
@@ -181,7 +182,7 @@ def claim_next_for_kind(session: Session, kind: str, *, lease_s: int = 120) -> d
 def complete(session: Session, job_id: str) -> None:
     # REM-070: status flip to 'done' clears lease_until, releasing the lease so
     # requeue_expired_leases cannot reclaim a finished job; lease_owner is
-    # cleared too (NULL when pending/done, per migration 0008).
+    # cleared too (NULL when pending/done, per migration 0012).
     session.execute(
         text("UPDATE app.jobs SET status='done', lease_until=NULL, lease_owner=NULL, updated_at=:now WHERE id=:id"),
         {"now": datetime.now(UTC), "id": job_id},
@@ -270,9 +271,17 @@ def run_one_job() -> bool:
     return True
 
 
-def drain(max_jobs: int = 1000) -> int:
+def drain(max_jobs: int = 1000, stop_when: Callable[[], bool] | None = None) -> int:
+    """Claim and run up to ``max_jobs`` jobs.
+
+    ``stop_when`` (REM-070) is checked before each claim so a draining worker
+    stops claiming new work once shutdown begins; a job already running when
+    the signal arrived still finishes.
+    """
     n = 0
     for _ in range(max_jobs):
+        if stop_when is not None and stop_when():
+            break
         if not run_one_job():
             break
         n += 1

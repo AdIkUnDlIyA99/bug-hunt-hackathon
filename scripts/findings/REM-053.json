@@ -73,5 +73,5 @@
     ]
   },
   "dependencies": [],
-  "residual_risk_or_scope_note": "The PR #59 UI fix only preserves the key while the LevelWorkspace component remains mounted; server-side concurrency convergence and durable cross-reload storage are still unresolved."
+  "residual_risk_or_scope_note": "Server-side concurrency convergence shipped: the v1 submit path re-checks idempotency under the stage-row lock and converges same-key races on the winner's receipt (savepoint + IntegrityError replay; tests/test_review_followups.py), and the level submit path replays the receipt when the pointer gate loses the race. The PR #59 UI fix preserves the key while LevelWorkspace stays mounted. Durable cross-reload storage of the idempotency key remains the frontend-side residual (IndexedDB outbox covers submits made while online)."
 }

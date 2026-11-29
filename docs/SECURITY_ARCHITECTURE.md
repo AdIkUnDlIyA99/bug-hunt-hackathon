@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-11-22
+Status: describes the implementation as of 2026-11-29
 
 # Security Architecture
 
@@ -88,7 +88,7 @@ Full detail in `GROUND_TRUTH_ISOLATION.md`. Summary: the answer key lives in sch
 1. MFA for organizer/admin accounts (step-up is password re-entry). Production path documented: Cloudflare Access + WebAuthn (ADR-008).
 2. External WAF / rate limiting at the edge, and Cloudflare-specific defenses (NET-02/03/05): the D1 edge is not set up in this repo at all.
 3. An external penetration test: no pentest report exists; the readiness checklist item `pen_test` ("Security review completed; high/critical closed") is UNCHECKED in the seed data by design and gates going live.
-4. Strict CSP, HSTS and additional security headers: the backend sets nosniff, Referrer-Policy and Cache-Control only; CSP/HSTS belong on the Pages/proxy layer in D1.
+4. CSP edge hardening for the SPA host: the API itself now sets a restrictive baseline on every response (REM-026: `default-src 'self'` CSP, HSTS, `X-Frame-Options: DENY`, `Permissions-Policy`, nosniff, Referrer-Policy, private Cache-Control); the remaining gap is the Pages/proxy layer in front of the SPA host, which should enforce its own CSP/HSTS at the edge.
 5. Audit checkpoint export to an external account (tamper evidence beyond the live database).
 6. Cross-replica rate limiting (SEC-07) and enforcement of the declared per-user concurrency cap.
 7. Supply-chain scanning (SEC-04): dependencies are pinned in `requirements.txt` / lockfiles, but no automated vulnerability scanning is configured.
@@ -107,4 +107,4 @@ The GT isolation described in Section 8 is enforced at the SQL role level; this 
 - Risk: participant-request-triggered code shares the process with the GT credential. A route bug (code execution in any handler, an import or configuration confusion, a leak of process state) could reach the GT credential directly, bypassing the SQL role separation that otherwise blocks the participant surface. The answer-key trust boundary is therefore the process, not only the SQL role.
 - Planned split: a separate evaluator service owns its own GT credential (a read-only GT role for matching, a distinct authoring role for GT writes); the participant API runs as `app_api` only, with `DATABASE_URL_GT` deliberately unset (`gt_credential_required=False` in `config.py`) and startup refusing to boot if an admin/GT route is mounted. Owner decision: complete the split before D1 (see `KNOWN_GAPS_AND_OWNER_DECISIONS.md`).
 - Interim controls until the split lands: `config.py` refuses a production boot unless `EVALUATOR_SPLIT=1` explicitly acknowledges the pre-split state; `main.py` logs the REM-002 warning on every production boot; SQL role isolation is regression-tested by `backend/tests/test_gt_isolation.py`; GT writes stay behind step-up re-authentication (Section 5) and are refused after a challenge version is sealed.
-- Minimum client version (REM-052/075): a minimum-client-version gate is enforced at app startup in `main.py` - requests whose `X-Client-Version` header is below the configured `minimum_client_version` are rejected before routing, so stale clients cannot act on removed or insecure request shapes.
+- Minimum client version (REM-052/075): enforced by per-request middleware in `main.py` on the `/v1` surface when `minimum_client_version` is set (default empty, gate off) - requests whose `X-Client-Version` header is below the minimum, or that omit the header entirely (the stale cached SPA this control exists for), are rejected with 426 `CLIENT_VERSION_UNSUPPORTED` before routing. The platform SPA sends its build version on every `/v1` request (`frontend/src/lib/api.ts`), and the header is in the CORS allow-list.

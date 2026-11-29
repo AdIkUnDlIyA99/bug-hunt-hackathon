@@ -26,6 +26,7 @@ from app import (
     evaluator_level,  # noqa: F401  (registers the level evaluation handler)
     jobs,
 )
+from app.auto_submit import AUTO_SUBMIT_LEADER_LOCK_KEY
 from app.db import app_engine, app_session, requeue_owned_leases
 from app.jobs import requeue_expired_leases
 from sqlalchemy import text
@@ -35,10 +36,6 @@ log = logging.getLogger("worker")
 
 POLL_INTERVAL_S = 2.0
 AUTO_SUBMIT_SCAN_INTERVAL_S = 10.0
-
-# REM-021: fixed key for pg_try_advisory_lock; every worker uses the same
-# constant so exactly one of them holds the scheduler lock at any moment.
-AUTO_SUBMIT_LEADER_LOCK_KEY = 425542913
 
 # REM-070: set by the SIGTERM/SIGINT handlers; the loop exits when it is set.
 # The lock is reentrant because the signal handler (main thread) may log the
@@ -86,10 +83,20 @@ def _try_acquire_leader_lock() -> bool:
     process exits (graceful shutdown closes it, a crash closes the socket
     server-side), and every other worker's per-cycle ``pg_try_advisory_lock``
     keeps failing fast until then.
+
+    The dedicated connection is re-verified each cycle: a database restart or
+    network drop can kill it silently, and a dead leader that never re-acquires
+    would stop the deadline scan on every worker at once.
     """
     global _leader_lock_conn
     if _leader_lock_conn is not None:
-        return True
+        try:
+            _leader_lock_conn.execute(text("SELECT 1"))  # cheap liveness probe
+        except Exception:  # noqa: BLE001 - any failure means the lock is unverifiable: re-acquire
+            log.warning("scheduler leader lock connection lost; attempting to re-acquire")
+            _release_leader_lock()
+        else:
+            return True
     conn = app_engine.connect().execution_options(isolation_level="AUTOCOMMIT")
     acquired = conn.execute(
         text("SELECT pg_try_advisory_lock(:k) AS acquired"),
@@ -99,6 +106,9 @@ def _try_acquire_leader_lock() -> bool:
         conn.close()
         return False
     _leader_lock_conn = conn
+    log.info(
+        "acquired scheduler leader lock (key %d): this worker runs the auto-submit scan", AUTO_SUBMIT_LEADER_LOCK_KEY
+    )
     return True
 
 
@@ -107,8 +117,15 @@ def _release_leader_lock() -> None:
     global _leader_lock_conn
     if _leader_lock_conn is not None:
         with contextlib.suppress(Exception):
+            # close() on a pooled connection returns it to the pool WITHOUT
+            # ending the session, and session advisory locks survive that, so
+            # the lock must be released explicitly first (otherwise a restart
+            # of leadership inside the same process could never re-acquire).
+            _leader_lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": AUTO_SUBMIT_LEADER_LOCK_KEY})
+        with contextlib.suppress(Exception):
             _leader_lock_conn.close()
         _leader_lock_conn = None
+        log.info("released scheduler leader lock (key %d)", AUTO_SUBMIT_LEADER_LOCK_KEY)
 
 
 def _run_auto_submit_scan_if_leader() -> None:
@@ -142,7 +159,10 @@ def main() -> None:
                 break  # REM-070: never claim new work after drain begins
             _enter_flight()
             try:
-                processed = jobs.drain(max_jobs=20)
+                # REM-070: the stop check makes drain stop CLAIMING new jobs
+                # once the shutdown event is set; the job already running
+                # when the signal arrived still finishes (in-flight rule).
+                processed = jobs.drain(max_jobs=20, stop_when=_shutdown.is_set)
             finally:
                 _leave_flight()
             if processed:
@@ -162,7 +182,7 @@ def _on_shutdown() -> None:
     _release_leader_lock()
     try:
         with app_session() as s:
-            # Own leases first (REM-021/070, migration 0008): jobs this worker
+            # Own leases first (REM-021/070, migration 0012): jobs this worker
             # claimed and had not finished go straight back to the queue keyed on
             # jobs.WORKER_ID recorded by claim_next, instead of idling until lease
             # expiry. Then the crash-recovery sweep for any other expired lease.

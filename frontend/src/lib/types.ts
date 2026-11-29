@@ -231,8 +231,6 @@ export interface ResultsResponse {
   message?: string
   /** Team's rank among ranked teams; present once released (REM-049). */
   rank?: number | null
-  /** Number of teams on the released board, when the server ships it. */
-  total_teams?: number | null
   /** Null while unreleased (pre-release payloads carry null totals). */
   total?: number | null
   by_component?: Record<string, number>
@@ -331,9 +329,11 @@ export interface AuditEntry {
 
 export interface AuditVerifyResult {
   scope: string
+  scopes_checked: number
   entries: number
   verified: number
   broken_at: string | null
+  broken_scope: string | null
   intact: boolean
 }
 

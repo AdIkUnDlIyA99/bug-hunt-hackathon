@@ -123,8 +123,9 @@ recorded in the audit trail. The three checks are:
 - Shared network signal: session records hold a one-way hashed IP
   (truncated HMAC, not the raw address). The scan reports when the same
   hashed IP appears in sign-ins of members of different teams during the
-  last seven days. Where no such event data is available, the check
-  reports "no data" instead of inventing a result.
+  last seven days. The check reports "no data" where no matching signal
+  exists: the response does not distinguish an absent signal from a clean
+  one.
 - Duplicate submission content: the scan reports when two different teams
   submit work whose content hash (payload_hash) is identical. Only the
   hash values and counts are used; submission contents are not read by

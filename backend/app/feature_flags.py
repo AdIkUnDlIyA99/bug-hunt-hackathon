@@ -1,7 +1,7 @@
 """REM-036: audited runtime feature flags (operator kill switches).
 
 Design (finding step 1 and 2):
-- ``app.feature_flags`` is a small typed table (migration 0010) holding the
+- ``app.feature_flags`` is a small typed table (migration 0014) holding the
   runtime overlay: flag name, enabled value, operator reason, actor, change
   time and optional expiry. Writes happen only through the admin + step-up
   endpoint in ``routers/admin.py`` and every write is audited.
@@ -23,6 +23,7 @@ Design (finding step 1 and 2):
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime
 
@@ -30,6 +31,8 @@ from sqlalchemy import text
 
 from .config import settings
 from .db import app_session
+
+logger = logging.getLogger(__name__)
 
 # name -> (Settings attribute acting as the fail-closed ceiling, description)
 FLAG_CATALOG: dict[str, tuple[str | None, str]] = {
@@ -70,7 +73,17 @@ def _overlay(name: str) -> bool:
                 text("SELECT enabled, expires_at FROM app.feature_flags WHERE name = :n"),
                 {"n": name},
             ).first()
-    except Exception:  # noqa: BLE001 - a kill switch must fail closed, never crash the caller
+    except Exception as exc:  # noqa: BLE001 - a kill switch must fail closed, never crash the caller
+        # Fail closed, but never silently: a missing feature_flags table (a
+        # deploy that started before migration 0014) or a transient DB error
+        # otherwise looks exactly like an operator flip, and every gated
+        # request would 503 with no signal. The warning is rate-limited by
+        # the 5-second cache: one line per flag per TTL window at most.
+        logger.warning(
+            "feature flag %s unreadable (%s); failing closed (disabled)",
+            name,
+            type(exc).__name__,
+        )
         enabled = False
     else:
         enabled = True

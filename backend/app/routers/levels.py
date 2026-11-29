@@ -531,22 +531,29 @@ def put_level_draft(level_no: int, body: DraftIn, p: Principal = Depends(get_pri
                 "LEVEL_ALREADY_SUBMITTED" if ptr is not None and int(ptr["level_no"]) > level_no else "LEVEL_NOT_OPEN",
                 message="Drafts are only accepted for your current level.",
             )
+        payload = jsonlib.dumps(body.payload, default=str)
+        # REM-053 follow-up: the first save can race itself (two tabs, or the
+        # auto-save racing a manual save). INSERT ... ON CONFLICT DO NOTHING
+        # makes the loser fall through to the locked update path instead of
+        # surfacing the unique constraint as a 500.
+        inserted = s.execute(
+            text(
+                "INSERT INTO app.level_drafts (id, author_id, event_id, level_no, payload, version) "
+                "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), CAST(:e AS uuid), :l, CAST(:p AS jsonb), 1) "
+                "ON CONFLICT (author_id, level_no) DO NOTHING"
+            ),
+            {"id": str(uuid7()), "u": p.id, "e": str(member["event_id"]), "l": level_no, "p": payload},
+        ).rowcount
+        if inserted:
+            return {"version": 1}
         row = s.execute(
             text(
                 "SELECT version FROM app.level_drafts WHERE author_id = CAST(:u AS uuid) AND level_no = :l FOR UPDATE"
             ),
             {"u": p.id, "l": level_no},
         ).first()
-        payload = jsonlib.dumps(body.payload, default=str)
         if row is None:
-            s.execute(
-                text(
-                    "INSERT INTO app.level_drafts (id, author_id, event_id, level_no, payload, version) "
-                    "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), CAST(:e AS uuid), :l, CAST(:p AS jsonb), 1)"
-                ),
-                {"id": str(uuid7()), "u": p.id, "e": str(member["event_id"]), "l": level_no, "p": payload},
-            )
-            return {"version": 1}
+            raise ApiError("INTERNAL_ERROR")
         if body.version is not None and int(body.version) != int(row[0]):
             raise ApiError("DRAFT_VERSION_CONFLICT")
         s.execute(
@@ -736,26 +743,16 @@ def team_score(p: Principal = Depends(get_principal)):
             .mappings()
             .all()
         )
-        # REM-009: feedback release is authoritative per stage (the
-        # release_feedback worker flips app.submissions.feedback_released for
-        # every submission of the stage). Only stages whose feedback has been
-        # released may expose points/components below; unreleased stages are
-        # redacted to status metadata so this endpoint cannot act as a
-        # verdict oracle while evaluation is still running (F-BSP-01).
-        released_by_stage = {
-            str(r["stage_id"]): bool(r["released"])
-            for r in s.execute(
-                text(
-                    "SELECT s.stage_id, COALESCE(BOOL_OR(s.feedback_released), false) AS released FROM app.submissions s "
-                    "JOIN app.stages st ON st.id = s.stage_id "
-                    "WHERE s.team_id = CAST(:t AS uuid) AND st.event_id = CAST(:e AS uuid) AND st.kind = 'level' "
-                    "GROUP BY s.stage_id"
-                ),
-                {"t": team_id, "e": event_id},
-            )
-            .mappings()
-            .all()
-        }
+        # REM-009: feedback release is authoritative per stage. The stage
+        # publication marker (results_published_at, written by the
+        # release_feedback publish transaction) is the stage-wide signal: only
+        # stages whose results are published may expose points/components
+        # below; unpublished stages are redacted to status metadata so this
+        # endpoint cannot act as a verdict oracle while evaluation is still
+        # running (F-BSP-01). The legacy per-submission feedback_released flag
+        # is deliberately not part of this gate: level stages can be published
+        # with zero app.submissions rows, so the flag never flips for them
+        # while the marker is authoritative.
         rows = (
             s.execute(
                 text(
@@ -795,8 +792,10 @@ def team_score(p: Principal = Depends(get_principal)):
     for stage in stages:
         level_no = int(stage["ordinal"])
         evaluation = evaluations.get(stage["id"], {})
-        released = bool(released_by_stage.get(str(stage["id"]), False))
+        # REM-009: the publication marker is the per-stage release gate
+        # (see the comment above); released and published flip together.
         published = stage["status"] in ("released", "final") and stage["results_published_at"] is not None
+        released = published
         submission_count = int(evaluation.get("submission_count") or 0) if published else 0
         evaluation_status = "not_released"
         if published:
@@ -1168,6 +1167,32 @@ def submit_level(
         ptr = flow.get_pointer_for_update(s, p.id)
         assert ptr is not None
         if int(ptr["level_no"]) > level_no or (int(ptr["level_no"]) == level_no and str(ptr["node"]) == "done"):
+            # REM-053: a concurrent same-key replay can lose the pointer race:
+            # the winner inserted the submission and advanced the pointer while
+            # this request's pre-check still saw no row. Re-read under the
+            # lock and replay the stored receipt instead of raising 409.
+            raced = (
+                s.execute(
+                    text(
+                        "SELECT id, receipt_code, received_at, payload_hash FROM app.submissions "
+                        "WHERE author_id = CAST(:u AS uuid) AND idempotency_key = :k"
+                    ),
+                    {"u": p.id, "k": idempotency_key},
+                )
+                .mappings()
+                .first()
+            )
+            if raced is not None:
+                if raced["payload_hash"] != payload_hash:
+                    raise ApiError("IDEMPOTENCY_CONFLICT")
+                return {
+                    "submission_id": str(raced["id"]),
+                    "receipt_code": raced["receipt_code"],
+                    "received_at": raced["received_at"].isoformat(),
+                    "status": "received",
+                    "replay": True,
+                    "level_no": level_no,
+                }
             raise ApiError("LEVEL_ALREADY_SUBMITTED")
         if int(ptr["level_no"]) < level_no:
             raise ApiError("LEVEL_NOT_OPEN", message="Your current node is an earlier level.")

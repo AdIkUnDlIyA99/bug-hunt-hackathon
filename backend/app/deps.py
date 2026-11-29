@@ -29,6 +29,20 @@ _bearer = HTTPBearer(auto_error=False)
 # bucket only sheds abusive request volume before they hit the transaction.
 _bucket: dict[str, list[float]] = defaultdict(list)
 
+# Bounded memory: unauthenticated login attempts use attacker-chosen emails as
+# keys, so the key space must not grow without limit (slow memory exhaustion).
+# Past the soft cap the map is pruned to the most recently used keys.
+_BUCKET_SOFT_CAP = 10_000
+_BUCKET_PRUNE_KEEP = 5_000
+
+
+def _prune_buckets_if_large(now: float) -> None:
+    if len(_bucket) < _BUCKET_SOFT_CAP:
+        return
+    recent = sorted(_bucket.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0, reverse=True)[:_BUCKET_PRUNE_KEEP]
+    _bucket.clear()
+    _bucket.update(recent)
+
 
 def rate_limit(key: str, limit: int, window_s: float) -> None:
     """In-process token bucket keyed by identity (NET-01 / REM-022).
@@ -41,6 +55,7 @@ def rate_limit(key: str, limit: int, window_s: float) -> None:
     can honour ``Retry-After`` instead of guessing.
     """
     now = time.monotonic()
+    _prune_buckets_if_large(now)
     hits = [t for t in _bucket[key] if now - t < window_s]
     if len(hits) >= limit:
         # Earliest hit that will fall out of the window = when a slot frees up.

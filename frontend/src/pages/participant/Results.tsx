@@ -155,9 +155,6 @@ export default function Results() {
               {resultsQ.data.rank !== null && resultsQ.data.rank !== undefined && resultsQ.data.rank > 0 && (
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 14 }}>
                   <Chip tone="signal" size="lg">{`You placed #${resultsQ.data.rank}`}</Chip>
-                  {resultsQ.data.total_teams !== null && resultsQ.data.total_teams !== undefined && resultsQ.data.total_teams > 0 && (
-                    <span className="muted small">{`of ${resultsQ.data.total_teams} ranked teams`}</span>
-                  )}
                 </div>
               )}
               <div className="ruled">

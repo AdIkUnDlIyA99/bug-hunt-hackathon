@@ -52,6 +52,14 @@ export class ApiRequestError extends Error {
 
 let accessToken: string | null = null
 
+// REM-075: this build's client version, sent as X-Client-Version on every
+// /v1 request. The API rejects older clients with 426 CLIENT_VERSION_UNSUPPORTED
+// when MINIMUM_CLIENT_VERSION is set, which is the mechanism that forces a
+// stale cached SPA to refresh after a contract change. Set VITE_CLIENT_VERSION
+// at build time to stamp the release; the default tracks the API major version.
+export const CLIENT_VERSION: string =
+  (import.meta.env.VITE_CLIENT_VERSION as string | undefined) || '1.0.0'
+
 export function setAccessToken(token: string | null): void {
   accessToken = token
 }
@@ -133,6 +141,7 @@ async function performRefresh(): Promise<boolean> {
       headers: {
         Origin: window.location.origin,
         'X-BHCTF-Client': 'web',
+        'X-Client-Version': CLIENT_VERSION,
       },
     })
     if (!res.ok) {
@@ -216,7 +225,7 @@ function cachedBody(path: string): unknown {
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const method = options.method ?? 'GET'
-  const headers: Record<string, string> = { 'X-BHCTF-Client': 'web' }
+  const headers: Record<string, string> = { 'X-BHCTF-Client': 'web', 'X-Client-Version': CLIENT_VERSION }
   if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
   if (options.body !== undefined && !isFormData) headers['Content-Type'] = 'application/json'

@@ -8,6 +8,9 @@ silently truncated by the limit.
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import text
 
@@ -19,7 +22,6 @@ from ..tenancy import require_event_in_tenant
 router = APIRouter(tags=["announcements"])
 
 # REM-034: audience authorization is applied in the SELECT, per role.
-_AUDIENCE_ALL = "('all','participants','staff')"
 _AUDIENCE_PARTICIPANT = "('all','participants')"
 _AUDIENCE_STAFF = "('all','participants','staff')"
 
@@ -68,9 +70,14 @@ def list_announcements(
         clauses = ["a.event_id = CAST(:eid AS uuid)", f"a.audience IN {_audience_filter(p)}"]
         binds: dict = {"eid": eid, "n": limit}
         if cursor:
-            # cursor is "<created_at_iso> <uuid>"; older rows only.
+            # cursor is "<created_at_iso> <uuid>"; older rows only.  Fragments
+            # are validated before the SQL CAST (mirroring review._decode_cursor,
+            # REM-028): a tampered cursor must fail as 422 VALIDATION_ERROR, not
+            # surface as a 500 from inside PostgreSQL.
             try:
                 cur_ts, cur_id = cursor.split(" ", 1)
+                uuid.UUID(cur_id)
+                datetime.fromisoformat(cur_ts)
             except ValueError as err:
                 raise ApiError("VALIDATION_ERROR", details={"cursor": "Invalid cursor."}) from err
             clauses.append("(a.created_at, a.id) < (CAST(:cts AS timestamptz), CAST(:cid AS uuid))")

@@ -115,7 +115,15 @@ def create_app() -> FastAPI:
         allow_origins=cors_origins(),
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-BHCTF-Client"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+            "X-BHCTF-Client",
+            # REM-075: the SPA sends its build version on every /v1 request;
+            # the header must survive CORS preflight for the gate to work.
+            settings.client_version_header,
+        ],
         max_age=600,
     )
 
@@ -127,11 +135,15 @@ def create_app() -> FastAPI:
         # Minimum client version gate (REM-075): a stale cached SPA must not
         # drive a broken contract against a newer API.  Empty setting = off
         # (dev).  We only gate the versioned /v1 surface so health checks and
-        # the public root are unaffected.
+        # the public root are unaffected.  When the gate is armed it fails
+        # closed: the stale cached SPA this control exists for is exactly the
+        # client that sends no version header (the platform SPA always sends
+        # one, see frontend/src/lib/api.ts), so a missing header is treated
+        # as unsupported rather than skipped.
         mv = settings.minimum_client_version
         if mv and request.url.path.startswith("/v1"):
             cv = request.headers.get(settings.client_version_header, "")
-            if cv and _client_version_lt(cv, mv):
+            if not cv or _client_version_lt(cv, mv):
                 return _error_response(
                     request_id,
                     426,
@@ -268,10 +280,22 @@ def create_app() -> FastAPI:
                         "SELECT lease_owner, max(updated_at) FROM app.jobs WHERE status='running' GROUP BY lease_owner"
                     )
                 ).all()
+                # REM-021: is a scheduler leader elected? The worker holds the
+                # singleton advisory lock on a dedicated connection for its
+                # lifetime, so "free" with workers deployed means the deadline
+                # auto-submit scan is NOT running anywhere - a silent scoring
+                # outage no job counter can express.
+                from .auto_submit import AUTO_SUBMIT_LEADER_LOCK_KEY as _leader_key
+
+                leader = s.execute(
+                    _text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = :k"),
+                    {"k": _leader_key},
+                ).scalar_one()
             body["jobs"] = {r[0]: int(r[1]) for r in jobs}
             body["worker_lease_owners"] = [
                 {"lease_owner": r[0], "last_seen": r[1].isoformat() if r[1] else None} for r in running
             ]
+            body["scheduler_leader_lock"] = "held" if int(leader) > 0 else "free"
         return JSONResponse(status_code=status, content=body)
 
     @app.get("/v1/ops/flags")
@@ -296,17 +320,27 @@ def create_app() -> FastAPI:
 
         probe = health_probe()
         checks: dict[str, str] = {"database_app": probe.get("database_app", "down")}
+        # Pre-split profile (REM-002): this process still runs evaluation jobs,
+        # so readiness includes the GT connection: an API that is "up" but
+        # cannot evaluate is not ready to serve the event. Liveness on /health
+        # deliberately stays app-surface only so a GT outage does not pull
+        # the API out of load balancing for static flows.
+        checks["database_gt"] = probe.get("database_gt", "down")
         if checks["database_app"] == "up":
             try:
                 with app_session() as s:
                     s.execute(_text("SELECT 1 FROM app.schema_migrations LIMIT 1"))
                     s.execute(_text("SELECT 1 FROM app.jobs LIMIT 1"))
+                    # REM-036: the runtime flag overlay must exist too; an API
+                    # started before migration 0014 fails every gated request
+                    # closed (503) while looking ready.
+                    s.execute(_text("SELECT 1 FROM app.feature_flags LIMIT 1"))
                 checks["schema"] = "up"
             except Exception:  # noqa: BLE001 - readiness reports the failure, not the reason
                 checks["schema"] = "down"
         else:
             checks["schema"] = "unknown"
-        ready = checks["database_app"] == "up" and checks.get("schema") == "up"
+        ready = checks["database_app"] == "up" and checks["database_gt"] == "up" and checks.get("schema") == "up"
         return JSONResponse(
             status_code=200 if ready else 503,
             content={"status": "ready" if ready else "not-ready", "checks": checks},

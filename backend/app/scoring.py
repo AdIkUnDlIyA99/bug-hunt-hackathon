@@ -260,6 +260,11 @@ def build_leaderboard(
 
 
 def save_snapshot(session: Session, *, event_id: str, stage_id: str, payload: dict, visibility: str) -> int:
+    # Serialize snapshot versioning per stage (REM-055): MAX(version)+1 is only
+    # unique under one writer. Two concurrent refreshes could otherwise insert
+    # the same (stage_id, version) twice, and the ETag / If-None-Match / ?since=
+    # comparison would then treat two different payloads as one version.
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:s))"), {"s": stage_id})
     current = session.execute(
         text("SELECT COALESCE(MAX(version), 0) FROM app.leaderboard_snapshots WHERE stage_id = :s"),
         {"s": stage_id},

@@ -25,20 +25,18 @@ router = APIRouter(tags=["leaderboard"])
 def _stage_feedback_released(s, stage_id: str) -> bool:
     """REM-009: authoritative per-stage feedback release state.
 
-    Feedback release is the evaluator/worker transaction that flips
-    ``app.submissions.feedback_released`` for the whole stage (release_feedback
-    job), so a stage counts as released when at least one submission carries
-    the flag. A stage with no submissions is not released; the results payload
-    stays gated until the release job runs.
+    The stage publication marker (``results_published_at``, written by the
+    release_feedback publish transaction) is the authoritative stage-wide
+    signal: results are out exactly when it is set. The legacy
+    per-submission ``feedback_released`` flag alone never exposes results
+    (ADR-021) and never covers stages with zero classic submissions (level
+    stages have no ``app.submissions`` rows), so the marker is the gate.
     """
     return bool(
         s.execute(
-            text(
-                "SELECT COALESCE(BOOL_OR(feedback_released), false) FROM app.submissions "
-                "WHERE stage_id = CAST(:s AS uuid)"
-            ),
+            text("SELECT results_published_at IS NOT NULL FROM app.stages WHERE id = CAST(:s AS uuid)"),
             {"s": stage_id},
-        ).scalar_one()
+        ).scalar()
     )
 
 
@@ -206,17 +204,17 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
         # with a strictly higher ledger total in the same stage, +1). All the
         # stage's teams count, including teams without ledger rows (their
         # total is 0), so a penalized team ranks below every zero-score team.
+        # The per-team total is a correlated subquery on app.teams: joining
+        # team_members to the ledger would fan out each ledger row once per
+        # member and multiply every team total by its member count.
         rank = (
             s.execute(
                 text(
                     "SELECT COUNT(*) FROM ("
-                    "SELECT tm.team_id, COALESCE(SUM(l.points), 0) AS t "
-                    "FROM app.team_members tm "
-                    "JOIN app.stages st ON st.id = CAST(:st AS uuid) AND st.event_id = "
-                    "(SELECT event_id FROM app.teams t2 WHERE t2.id = tm.team_id) "
-                    "LEFT JOIN app.score_ledger_entries l "
-                    "ON l.team_id = tm.team_id AND l.stage_id = CAST(:st AS uuid) "
-                    "GROUP BY tm.team_id HAVING COALESCE(SUM(l.points), 0) > :total"
+                    "SELECT t.id FROM app.teams t "
+                    "WHERE t.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:st AS uuid)) "
+                    "AND COALESCE((SELECT SUM(l.points) FROM app.score_ledger_entries l "
+                    "WHERE l.team_id = t.id AND l.stage_id = CAST(:st AS uuid)), 0) > :total"
                     ") AS higher"
                 ),
                 {"st": stage_id, "total": total},

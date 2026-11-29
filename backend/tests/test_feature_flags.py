@@ -59,38 +59,42 @@ def test_flag_flip_requires_admin_step_up_and_reason(client):
     assert unknown.status_code == 422
     assert unknown.json()["error"]["code"] == "FEATURE_FLAG_INVALID"
 
-    # a valid flip is applied and reported back
+    # a valid flip is applied and reported back. The flip is restored in a
+    # finally block: an assertion failure between flip and restore would
+    # otherwise leave disputes disabled for the rest of the session and turn
+    # one real failure into cascading unrelated failures.
     flip = admin.post(
         "/v1/admin/ops/flags/flag_disputes_enabled",
         json={"enabled": False, "reason": "test: pause dispute intake during the drill"},
     )
-    assert flip.status_code == 200, flip.text
-    assert flip.json() == {"name": "flag_disputes_enabled", "enabled": False, "previous": True}
+    try:
+        assert flip.status_code == 200, flip.text
+        assert flip.json() == {"name": "flag_disputes_enabled", "enabled": False, "previous": True}
 
-    # the change is audited
-    from app.db import app_session
-    from sqlalchemy import text
+        # the change is audited
+        from app.db import app_session
+        from sqlalchemy import text
 
-    with app_session() as s:
-        row = s.execute(
-            text(
-                "SELECT action, entity_id FROM audit.entries WHERE entity_id = 'flag_disputes_enabled' ORDER BY ts DESC LIMIT 1"
-            )
-        ).first()
-    assert row is not None and row[0] == "ops.flag_changed"
+        with app_session() as s:
+            row = s.execute(
+                text(
+                    "SELECT action, entity_id FROM audit.entries WHERE entity_id = 'flag_disputes_enabled' ORDER BY ts DESC LIMIT 1"
+                )
+            ).first()
+        assert row is not None and row[0] == "ops.flag_changed"
 
-    # ...and visible in the staff view as an overlay with the reason
-    view = admin.get("/v1/ops/flags").json()["flags"]
-    disputes = next(flag for flag in view if flag["name"] == "flag_disputes_enabled")
-    assert disputes["overlay_enabled"] is False
-    assert disputes["effective_enabled"] is False
-    assert "drill" in disputes["reason"]
-
-    # restore for other tests
-    restore = admin.post(
-        "/v1/admin/ops/flags/flag_disputes_enabled",
-        json={"enabled": True, "reason": "test: restore dispute intake after the drill"},
-    )
+        # ...and visible in the staff view as an overlay with the reason
+        view = admin.get("/v1/ops/flags").json()["flags"]
+        disputes = next(flag for flag in view if flag["name"] == "flag_disputes_enabled")
+        assert disputes["overlay_enabled"] is False
+        assert disputes["effective_enabled"] is False
+        assert "drill" in disputes["reason"]
+    finally:
+        # restore for other tests
+        restore = admin.post(
+            "/v1/admin/ops/flags/flag_disputes_enabled",
+            json={"enabled": True, "reason": "test: restore dispute intake after the drill"},
+        )
     assert restore.status_code == 200, restore.text
 
 

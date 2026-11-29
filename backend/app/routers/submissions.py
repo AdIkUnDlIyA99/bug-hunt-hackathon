@@ -92,6 +92,34 @@ def _validate_report_fields(body: SubmissionIn, cfg: dict) -> None:
 
 
 # MANUAL-REVALIDATION (REM-061): boundary contract tests (field/shape/limit, one above/below) still needed against docs/API_REFERENCE.md.
+def _replay_idempotent(s, p, idempotency_key: str, payload_hash: str, member) -> dict | None:
+    """Return the stored receipt for a repeated key, or None when absent.
+
+    Raises IDEMPOTENCY_CONFLICT when the key is reused with a different
+    payload. Shared by the pre-lock reservation and the under-lock re-check
+    (REM-053): a concurrent same-key request can commit between the two, and
+    the loser must replay the winner's receipt rather than surface cooldown,
+    caps, or deadline errors caused by the winner's now-visible rows.
+    """
+    existing = (
+        s.execute(
+            text(
+                "SELECT id, receipt_code, received_at, status, payload_hash FROM app.submissions "
+                "WHERE author_id = CAST(:u AS uuid) AND idempotency_key = :k"
+            ),
+            {"u": p.id, "k": idempotency_key},
+        )
+        .mappings()
+        .first()
+    )
+    if existing is None:
+        return None
+    if existing["payload_hash"] != payload_hash:
+        raise ApiError("IDEMPOTENCY_CONFLICT")
+    # same payload: original receipt, even if the round has since ended (spec 10.4)
+    return _receipt(existing, member, replay=True)
+
+
 @router.post("/submissions", status_code=202)
 def create_submission(
     body: SubmissionIn,
@@ -101,6 +129,14 @@ def create_submission(
 ):
     require_role("participant")(p)
     require_rules_accepted(p)
+    # REM-036: the operator kill switch gates ALL participant submission
+    # intake (classic bug reports and flags here, level submissions in
+    # levels.py). Checking it here too closes the gap where /v1/submissions
+    # kept accepting work while the ops console reported intake as disabled.
+    from ..feature_flags import is_enabled as flag_enabled
+
+    if not flag_enabled("flag_submissions_enabled"):
+        raise ApiError("SUBMISSIONS_DISABLED")
     rate_limit(f"submit:{p.id}", limit=30, window_s=60)
     payload_hash = security.canonical_payload_hash(body.model_dump())
 
@@ -122,22 +158,9 @@ def create_submission(
             raise ApiError("AUTH_FORBIDDEN", message="You are not assigned to a team for this event.")
 
         # --- idempotency reservation (unique (author_id, idempotency_key)) -----
-        existing = (
-            s.execute(
-                text(
-                    "SELECT id, receipt_code, received_at, status, payload_hash FROM app.submissions "
-                    "WHERE author_id = CAST(:u AS uuid) AND idempotency_key = :k"
-                ),
-                {"u": p.id, "k": idempotency_key},
-            )
-            .mappings()
-            .first()
-        )
-        if existing is not None:
-            if existing["payload_hash"] != payload_hash:
-                raise ApiError("IDEMPOTENCY_CONFLICT")
-            # same payload: original receipt, even if the round has since ended (spec 10.4)
-            return _receipt(existing, member, replay=True)
+        replay = _replay_idempotent(s, p, idempotency_key, payload_hash, member)
+        if replay is not None:
+            return replay
 
         # --- lock the stage row, then read the DB clock ONCE (ADR-012) ---------
         stage = (
@@ -155,6 +178,14 @@ def create_submission(
         )
         if stage is None:
             raise ApiError("ROUND_NOT_ACTIVE")
+        # --- REM-053: re-check idempotency under the stage lock -----------------
+        # The reservation above ran before the lock; a same-key concurrent
+        # request can commit in that window, and this request would otherwise
+        # surface cooldown/caps/deadline errors caused by the winner's rows
+        # instead of converging on the winner's receipt.
+        replay = _replay_idempotent(s, p, idempotency_key, payload_hash, member)
+        if replay is not None:
+            return replay
         now = s.execute(text("SELECT clock_timestamp()")).scalar_one()  # the ONLY acceptance clock
         cfg = _stage_config(stage)
         eff_end = stage["ends_at"]
@@ -547,6 +578,25 @@ def get_draft(challenge_id: str, p: Principal = Depends(get_principal)):
 def put_draft(challenge_id: str, body: DraftIn, p: Principal = Depends(get_principal)):
     require_role("participant")(p)
     with app_session() as s:
+        # REM-053 follow-up: the first save can race itself (two tabs, or the
+        # auto-save racing a manual save). INSERT ... ON CONFLICT DO NOTHING
+        # makes the loser fall through to the locked update path instead of
+        # surfacing the unique constraint as a 500.
+        inserted = s.execute(
+            text(
+                "INSERT INTO app.drafts (id, author_id, challenge_version_id, payload, version) VALUES "
+                "(CAST(:id AS uuid), CAST(:u AS uuid), CAST(:c AS uuid), CAST(:p AS jsonb), 1) "
+                "ON CONFLICT (author_id, challenge_version_id) DO NOTHING"
+            ),
+            {
+                "id": str(uuid7()),
+                "u": p.id,
+                "c": challenge_id,
+                "p": __import__("json").dumps(body.payload, default=str),
+            },
+        ).rowcount
+        if inserted:
+            return {"version": 1}
         row = s.execute(
             text(
                 "SELECT version FROM app.drafts WHERE author_id = CAST(:u AS uuid) AND challenge_version_id = CAST(:c AS uuid) FOR UPDATE"
@@ -554,19 +604,7 @@ def put_draft(challenge_id: str, body: DraftIn, p: Principal = Depends(get_princ
             {"u": p.id, "c": challenge_id},
         ).first()
         if row is None:
-            s.execute(
-                text(
-                    "INSERT INTO app.drafts (id, author_id, challenge_version_id, payload, version) VALUES "
-                    "(CAST(:id AS uuid), CAST(:u AS uuid), CAST(:c AS uuid), CAST(:p AS jsonb), 1)"
-                ),
-                {
-                    "id": str(uuid7()),
-                    "u": p.id,
-                    "c": challenge_id,
-                    "p": __import__("json").dumps(body.payload, default=str),
-                },
-            )
-            return {"version": 1}
+            raise ApiError("INTERNAL_ERROR")
         if body.version is not None and int(body.version) != int(row[0]):
             raise ApiError("DRAFT_VERSION_CONFLICT")
         s.execute(
