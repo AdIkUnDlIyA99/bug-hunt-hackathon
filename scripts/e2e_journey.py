@@ -66,14 +66,18 @@ def main() -> int:
     events = oc.get(f"{BASE}/v1/admin/events").json()["events"]
     event_id = events[0]["id"]
     # event lifecycle: configured -> ready (readiness gate) -> live
-    r = oc.post(f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "e2e rehearsal: event to ready"})
+    r = oc.post(
+        f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "e2e rehearsal: event to ready"}
+    )
     check("event configured -> ready", r.status_code == 200, r.text[:200])
     for item in oc.get(f"{BASE}/v1/admin/events/{event_id}/readiness").json()["items"]:
         oc.post(
             f"{BASE}/v1/admin/events/{event_id}/readiness/{item['key']}",
             json={"state": "checked", "reason": "e2e rehearsal: readiness checked"},
         )
-    r = oc.post(f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "e2e rehearsal: event live"})
+    r = oc.post(
+        f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "e2e rehearsal: event live"}
+    )
     check("readiness gate blocks/permits live transition", r.status_code == 200, r.text[:200])
     # stage id from a staff state read (staff see configured+ stages too)
     stages = oc.get(f"{BASE}/v1/admin/events/{event_id}/live").json()["stages"]
