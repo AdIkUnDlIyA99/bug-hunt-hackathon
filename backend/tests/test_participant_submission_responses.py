@@ -439,6 +439,11 @@ def test_released_submission_list_and_detail_expose_only_released_fields(client)
         kind="ctf_flag",
         flag_code="FLAG{participant-owned-submission}",
     )
+    with app_session() as s:
+        s.execute(
+            text("UPDATE app.stages SET status='released', results_published_at=now() WHERE id = CAST(:stage AS uuid)"),
+            {"stage": context["stage_id"]},
+        )
 
     response = pc.get("/v1/submissions")
     assert response.status_code == 200
@@ -503,6 +508,11 @@ def test_dispute_requires_release_then_persists_team_scoped_effect(client):
         received_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
     statement = "The released decision does not match the reproduced behavior."
+    with app_session() as s:
+        s.execute(
+            text("UPDATE app.stages SET status='released', results_published_at=now() WHERE id = CAST(:stage AS uuid)"),
+            {"stage": context["stage_id"]},
+        )
     blocked = pc.post(f"/v1/submissions/{fixture['id']}/dispute", json={"statement": statement})
     assert blocked.status_code == 422
     assert blocked.json()["error"]["code"] == "VALIDATION_ERROR"
