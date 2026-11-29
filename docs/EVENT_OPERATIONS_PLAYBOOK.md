@@ -125,15 +125,12 @@ one of them writes an audit entry.
 5. Verify audit chain health: Operations > Audit > Verify chain must report
    "Hash chain intact". A broken chain before doors is a stop-and-investigate
    condition.
-6. Confirm accounts and passwords: participants appear under the event
-   attached to their teams (created via `POST /v1/admin/events/{event_id}/participants`).
-   Owner-chosen first-password policy (PR 59/60 lineage): a passwordless
-   participant who already belongs to a team claims their initial password at
-   first sign-in; mailbox ownership is deliberately not verified, so
-   registered participant emails must be distributed through a controlled
-   channel. Staff passwords are always admin-assigned. A lost password
-   mid-event is reset through `POST /v1/admin/users/{user_id}/password-reset`
-   (step-up required). There are no invite tokens to reissue.
+6. Confirm accounts: participants appear under the event with their team
+   assignment (`GET /v1/admin/events/{event_id}/participants`); create a
+   missing account with `POST /v1/admin/events/{event_id}/participants`
+   (`{email, name, team_id}`; the response carries `password_setup_required`
+   so the desk knows who still needs an initial password). There are no
+   invite tokens; passwords are handed over in person.
 
 ## 4. Launch sequence (doors to first submission)
 
@@ -288,14 +285,13 @@ Response order: preserve, then decide. 1) Note the time and the reporting
 team; the audit log and request ids are your friends. 2) Preserve evidence:
 exports (submissions, ledger) and the audit chain verify result. 3) Do not
 announce anything naming a team. 4) The organizers decide per the rules;
-account disqualification is applied by the platform admin directly on the
-account (revoke the account's sessions and refresh tokens, or reset its
-password to a locked value so the login path refuses the account with a
-contact-the-organizers message; there is no account status column after
-migration 0006); record the decision and its reason in the
-audit trail. Note for the post-event retro: v1 has no dedicated
-disqualification endpoint, so treat this as a manual, witnessed, two-person
-operation.
+account disqualification is applied by removing the account's team
+membership (or the team's members) in the admin console — there is no
+account status flag — after which the login path refuses the account with
+the generic invalid-credentials response; record the decision and its
+reason in the audit trail. Note for the post-event retro: v1 has no
+dedicated disqualification endpoint, so treat this as a manual, witnessed,
+two-person operation.
 
 ### 7.6 Report cap or cooldown complaints
 
@@ -304,14 +300,16 @@ per round, 20 second cooldown) and visible to participants in `/v1/config`;
 explain rather than override. Real evaluation interference goes through the
 review queue, not cap changes.
 
-### 7.7 Forgotten password or locked account
+### 7.7 Lost password or locked account
 
-For a forgotten password mid-event (there are no invites to reissue in this
-platform), reset it through the admin console: `POST /v1/admin/users/{user_id}/password-reset`
-(admin + step-up) assigns a new password directly - no reset token is
-created or emailed. Deliver the new credential personally (event desk,
-witnessed) and have the person sign in immediately. Password reset revokes
-all sessions and bumps the token version (ATH-03).
+There are no invite tokens to reissue. Access follows team membership: if a
+participant cannot sign in, check that they still belong to a team (section
+3 item 6) and re-add the membership if it was removed. For a forgotten
+password mid-event, an administrator resets it with `POST
+/v1/admin/users/{user_id}/password-reset` (step-up protected; an admin
+cannot reset their own password) and hands the new password to the person in
+person — there is no self-service password change. The reset revokes all
+sessions and refresh tokens and bumps the token version (ATH-03).
 
 ## 8. Finalize sequence (end to release)
 
@@ -383,6 +381,6 @@ all sessions and bumps the token version (ATH-03).
 | Exports | GET /v1/admin/events/{id}/export/{results,submissions,ledger} |
 | Disputes | GET /v1/admin/disputes, POST /v1/admin/disputes/{id}/resolve |
 | Manual adjustment | POST /v1/admin/adjustments (admin role) |
-| Participants | POST /v1/admin/events/{id}/participants |
-| Password reset | POST /v1/admin/users/{id}/password-reset (step-up) |
+| Participant create | POST /v1/admin/events/{id}/participants (step-up) |
+| Password reset | POST /v1/admin/users/{user_id}/password-reset (step-up) |
 | Test results | POST /v1/admin/challenges/{id}/ground-truth/test-results (step-up) |

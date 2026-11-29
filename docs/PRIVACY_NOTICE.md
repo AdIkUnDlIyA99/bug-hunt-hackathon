@@ -23,14 +23,12 @@ FILLED: club contact email].
 
 ## 2. What is collected
 
-- Account data: your email address, your name as provided at registration, your
-  role (participant, reviewer, organizer, admin), and a short internal
-  registration identifier generated when the organizers create your account.
-  Passwords are stored only as salted hashes. There are no invite, activation
-  or self-service password-reset tokens in this platform; password resets are
-  admin-only actions recorded in the audit trail.
-- Team data: your team membership (team name, join code) and your team's
-  status.
+- Account data: your email address, your name, your role (participant,
+  reviewer, organizer, admin), and a short internal registration identifier
+  assigned when the organizers create the account. Passwords are stored only
+  as salted hashes. There are no invite or password-reset tokens: accounts
+  and password resets are created by administrators.
+- Team data: your team membership (team name, join code).
 - Competition records: the submissions you file (report text, target file,
   line range, category, claimed severity, flag codes, timestamps), drafts you
   leave open, the review decisions made on them with reviewer rubric scores,
@@ -40,17 +38,11 @@ FILLED: club contact email].
   hashed IP (truncated HMAC, not the raw address), the browser user agent,
   creation time, and last-seen time. Rules acceptances are recorded per rules
   version with the same hashed IP treatment.
-- Integrity signals: login events (hashed IP, browser user agent, timestamps)
-  are recorded for anti-collusion analysis; organizers compare login events
-  across teams and flag the same hashed IP appearing for members of different
-  teams during the event window. Participants consent to this collection at
-  first login through the rules-acceptance flow. Retention follows the same
-  schedule as the session and security logs in section 5.
-- Audit trail: every privileged action on the platform (account creation,
-  stage control, configuration changes, releases, dispute resolutions, ground
-  truth operations) writes an entry to a hash-chained audit log: actor, role,
-  action, entity, request id, timestamp. This is what makes scoring results
-  reconstructable after the event.
+- Audit trail: every privileged action on the platform (account and team
+  administration, stage control, configuration changes, releases, dispute
+  resolutions, ground truth operations) writes an entry to a hash-chained
+  audit log: actor, role, action, entity, request id, timestamp. This is
+  what makes scoring results reconstructable after the event.
 
 ## 3. Why it is collected
 
@@ -71,10 +63,11 @@ FILLED: club contact email].
 - No AI provider data. AI-assisted scoring is disabled in this deployment
   (ai_assessment_enabled off per DEC-13); participant report text is not sent
   to any external AI service.
-- No email marketing. There is no mail provider in this deployment; no
-  operational mail is sent by the platform. Password resets are performed by
-  organizers through the admin console and delivered in person, never by
-  email or marketing mail.
+- No email marketing. The platform sends no email at all: the deployment has
+  no mail provider, and the account model has no invite or reset mail to
+  send. Administrators hand initial and reset passwords to account holders
+  in person or through an organization-approved authenticated one-to-one
+  channel.
 - No sale or sharing of data with anyone outside the club's organizing team
   and review staff.
 

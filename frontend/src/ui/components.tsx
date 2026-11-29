@@ -67,7 +67,6 @@ const STATUS_TONES: Record<string, Tone> = {
   down: 'danger',
   ok: 'ok',
   failed: 'danger',
-  disabled: 'muted',
   enabled: 'ok',
   upheld: 'ok',
   rejected: 'danger',
