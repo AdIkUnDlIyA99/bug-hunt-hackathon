@@ -26,10 +26,10 @@ function positiveInt(raw, fallback) {
   return Number.isSafeInteger(n) && n > 0 ? n : fallback;
 }
 
-// The default page size is 25 rows. An explicit PAPYRUS_PAGE_LIMIT must parse
-// to a positive integer; anything else falls back to the default above.
+// An explicit PAPYRUS_PAGE_LIMIT must parse to a positive integer; anything
+// else falls back to the configured default page size.
 function pageLimitFrom(raw) {
-  return positiveInt(raw, 25);
+  return positiveInt(raw, DEFAULTS.pageLimit);
 }
 
 module.exports = env;

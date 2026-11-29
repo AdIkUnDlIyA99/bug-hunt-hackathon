@@ -3,7 +3,6 @@
 const authDomain = require("../domain/auth");
 const { httpError, requireString, requireEmail } = require("../http/middleware/validate");
 const usersQueries = require("../db/queries/users");
-const adminQueries = require("../db/queries/admin");
 
 // Account rules: emails are unique and lowercase, names are short, passwords
 // are at least 8 characters. Hashing uses domain/auth.js (per-account salt).
@@ -20,7 +19,7 @@ function register(db, { email, name, password }) {
     passwordHash: authDomain.hashPassword(cleanPassword),
     isAdmin: false,
   });
-  adminQueries.purgeExpiredSessions(db);
+  usersQueries.deleteExpiredSessions(db);
   return user;
 }
 
@@ -30,7 +29,7 @@ function login(db, { email, password }) {
   if (!user || !authDomain.verifyPassword(String(password ?? ""), user.password_hash)) {
     throw httpError(401, "bad_credentials", "Email or password did not match.");
   }
-  adminQueries.purgeExpiredSessions(db);
+  usersQueries.deleteExpiredSessions(db);
   return user;
 }
 

@@ -26,11 +26,12 @@ function clampLimit(limit, defaultLimit) {
   return Math.min(n, 100);
 }
 
-// Page numbers start at 1; the offset never goes negative.
+// Page numbers start at 1; the offset stays in the range SQLite can bind.
 function clampOffset(page, limit) {
   const n = Number.parseInt(page, 10);
   const safePage = Number.isInteger(n) && n > 0 ? n : 1;
-  return (safePage - 1) * limit;
+  const offset = (safePage - 1) * limit;
+  return Math.min(Math.max(offset, 0), Number.MAX_SAFE_INTEGER);
 }
 
 module.exports = { SORT_COLUMNS, resolveSort, clampLimit, clampOffset };

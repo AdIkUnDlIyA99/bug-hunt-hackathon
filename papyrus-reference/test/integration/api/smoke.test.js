@@ -24,19 +24,18 @@ test("cold and warm starts answer identically", async () => {
     assert.ok(user.id > 3, "seeded users come first");
 
     // Warm start: the same app process, data already on disk in memory.
-    // uptime_s has a one-second granularity and may cross a boundary, so
-    // compare only the stable health fields and check uptime_s separately.
+    // uptime_s has one-second granularity, so compare every other field
+    // exactly and allow uptime_s to cross at most one boundary.
     const warmHealth = await app.call("GET", "/api/health");
     assert.equal(warmHealth.status, 200);
-    for (const field of ["ok", "version", "db"]) {
-      assert.equal(warmHealth.body[field], coldHealth.body[field], `${field} is stable across a warm start`);
-    }
-    for (const body of [coldHealth.body, warmHealth.body]) {
-      assert.ok(
-        Number.isInteger(body.uptime_s) && body.uptime_s >= 0,
-        "uptime_s is a non-negative integer"
-      );
-    }
+    const { uptime_s: coldUptime, ...coldStable } = coldHealth.body;
+    const { uptime_s: warmUptime, ...warmStable } = warmHealth.body;
+    assert.deepEqual(warmStable, coldStable, "all stable health fields match across a warm start");
+    assert.ok(
+      Number.isInteger(coldUptime) && Number.isInteger(warmUptime) && coldUptime >= 0 && warmUptime >= 0,
+      "uptime_s is a non-negative integer"
+    );
+    assert.ok(Math.abs(warmUptime - coldUptime) <= 1, "uptime_s crosses at most one second boundary");
     const warmNotes = await app.call("GET", "/api/notes");
     assert.equal(warmNotes.body.notes.length, 12);
     const warmLogin = await app.call("POST", "/api/auth/login", {

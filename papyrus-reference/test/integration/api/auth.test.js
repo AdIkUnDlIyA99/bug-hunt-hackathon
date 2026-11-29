@@ -83,18 +83,42 @@ test("login, me and logout round-trip", async () => {
   }
 });
 
-test("an expired session is rejected on the next request", async () => {
+test("an expired session is rejected and its row is purged", async () => {
   const app = await startApp();
   try {
-    const { cookie, user } = await registerUser(app);
+    const { cookie, user, email } = await registerUser(app);
+    const db = openDb();
+    const liveSessions = () =>
+      db.prepare("SELECT count(*) AS n FROM sessions WHERE user_id = ?").get(user.id).n;
     const live = await app.call("GET", "/api/auth/me", { cookie });
     assert.equal(live.status, 200);
+    assert.equal(liveSessions(), 1);
 
     const past = new Date(Date.now() - 1000).toISOString();
-    openDb().prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(past, user.id);
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(past, user.id);
+    // Do not probe with the expired cookie first: findSession purges expired
+    // rows itself, which would hide a missing purge call on register/login.
+    const registered = await app.call("POST", "/api/auth/register", {
+      body: { email: "purge-register@test.edu", name: "Purge", password: "correct-horse-1" },
+    });
+    assert.equal(registered.status, 201);
+    assert.equal(liveSessions(), 0, "register removes the expired session row");
+
     const expired = await app.call("GET", "/api/auth/me", { cookie });
     assert.equal(expired.status, 401);
     assert.equal(expired.body.error, "unauthorized");
+
+    const firstLogin = await app.call("POST", "/api/auth/login", {
+      body: { email, password: "correct-horse-1" },
+    });
+    assert.equal(firstLogin.status, 200);
+    assert.equal(liveSessions(), 1, "login issues one fresh session");
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(past, user.id);
+    const secondLogin = await app.call("POST", "/api/auth/login", {
+      body: { email, password: "correct-horse-1" },
+    });
+    assert.equal(secondLogin.status, 200);
+    assert.equal(liveSessions(), 1, "login removes the expired session row before issuing a new one");
   } finally {
     await app.close();
   }

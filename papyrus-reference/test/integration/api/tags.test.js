@@ -46,6 +46,22 @@ test("tag notes endpoint returns that tag's notes", async () => {
   }
 });
 
+test("tag note ids are parsed strictly", async () => {
+  const app = await startApp();
+  try {
+    for (const id of ["1e0", "2.0", "3abc"]) {
+      const res = await app.call("GET", `/api/tags/${id}/notes`);
+      assert.equal(res.status, 400, `${id} is not a canonical tag id`);
+      assert.equal(res.body.error, "field_invalid");
+    }
+    const valid = await app.call("GET", "/api/tags/3/notes");
+    assert.equal(valid.status, 200);
+    assert.equal(valid.body.tag.id, 3);
+  } finally {
+    await app.close();
+  }
+});
+
 test("attaching an unknown note answers 404 note_not_found", async () => {
   const app = await startApp();
   try {

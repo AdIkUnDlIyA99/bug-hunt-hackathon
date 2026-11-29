@@ -92,8 +92,8 @@
       "patches": [
         {
           "file": "config/env.js",
-          "find": "  if (raw === undefined || raw === null || raw === \"\") {\n    return 25;\n  }",
-          "replace": "  if (raw === undefined || raw === null || raw === \"\") {\n    return 0;\n  }"
+          "find": "function pageLimitFrom(raw) {\n  return positiveInt(raw, DEFAULTS.pageLimit);\n}",
+          "replace": "function pageLimitFrom(raw) {\n  if (raw === undefined || raw === null || raw === \"\") {\n    return 0;\n  }\n  return positiveInt(raw, DEFAULTS.pageLimit);\n}"
         },
         {
           "file": "test/integration/api/notes.test.js",
@@ -290,8 +290,8 @@
       "patches": [
         {
           "file": "http/routes/tags.js",
-          "find": "    const tag = tagsQueries.getTag(db, req.params.tagId);",
-          "replace": "    const tag = tagsQueries.getTag(db, req.params.tag_id);"
+          "find": "router.get(\"/:tagId/notes\", (req, res, next) => {\n  try {\n    const db = openDb();\n    const tagId = requireInt(req.params.tagId, \"tag id\");\n    const tag = tagsQueries.getTag(db, tagId);",
+          "replace": "router.get(\"/:tagId/notes\", (req, res, next) => {\n  try {\n    const db = openDb();\n    const tagId = requireInt(req.params.tagId, \"tag id\");\n    const tag = tagsQueries.getTag(db, req.params.tag_id);"
         },
         {
           "file": "test/integration/api/tags.test.js",
@@ -408,7 +408,7 @@
       "patches": [
         {
           "file": "domain/pagination.js",
-          "find": "  title: \"n.title\",",
+          "find": "  title: \"n.title COLLATE NOCASE\",",
           "replace": "  ttle: \"n.title\","
         },
         {
@@ -418,7 +418,7 @@
         },
         {
           "file": "test/unit/domain/pagination.test.js",
-          "find": "test(\"resolveSort maps public keys to whitelisted columns\", () => {\n  assert.equal(pagination.resolveSort(\"title\", \"asc\").column, \"n.title\");",
+          "find": "test(\"resolveSort maps public keys to whitelisted columns\", () => {\n  assert.equal(pagination.resolveSort(\"title\", \"asc\").column, \"n.title COLLATE NOCASE\");",
           "replace": "test(\"resolveSort maps public keys to whitelisted columns\", () => {\n  assert.equal(pagination.resolveSort(\"title\", \"asc\").column, \"n.created_at\", \"title sort is deferred\");"
         }
       ],
@@ -726,7 +726,7 @@
       "patches": [
         {
           "file": "http/routes/auth.js",
-          "find": "    const existing = usersQueries.findByEmail(db, String(req.body.email || \"\").trim().toLowerCase());\n    if (existing) {\n      return res.status(409).json({ error: \"email_taken\", detail: \"That email is already registered.\" });\n    }\n",
+          "find": "    const existing = usersQueries.findByEmail(db, String(req.body.email || \"\").trim().toLowerCase());\n    if (existing) {\n      return res.status(409).json({ error: \"email_taken\", detail: \"That email is already registered.\", request_id: req.id });\n    }\n",
           "replace": ""
         },
         {
@@ -885,8 +885,8 @@
         },
         {
           "file": "services/notes.js",
-          "find": "function listNotes(db, { subject, sort, order, limit }) {\n  return notesQueries.listNotes(db, {\n    subject: subject ? notesDomain.normalizeSubject(subject) : null,\n    sort,\n    order,\n    limit,\n  });\n}",
-          "replace": "function listNotes(db, { subject, sort, order, limit }) {\n  const normalized = subject ? notesDomain.normalizeSubject(subject) : null;\n  const rows = notesQueries.listNotes(db, {\n    subject: normalized,\n    sort,\n    order,\n    limit,\n  });\n  if (subject && rows.length === 0) {\n    console.warn(`subject filter returned 0 rows for \"${subject}\"`);\n  }\n  return rows;\n}"
+          "find": "function listNotes(db, { subject, sort, order, limit, offset }) {\n  return notesQueries.listNotes(db, {\n    subject: subject ? notesDomain.normalizeSubject(subject) : null,\n    sort,\n    order,\n    limit,\n    offset,\n  });\n}",
+          "replace": "function listNotes(db, { subject, sort, order, limit, offset }) {\n  const normalized = subject ? notesDomain.normalizeSubject(subject) : null;\n  const rows = notesQueries.listNotes(db, {\n    subject: normalized,\n    sort,\n    order,\n    limit,\n    offset,\n  });\n  if (subject && rows.length === 0) {\n    console.warn(`subject filter returned 0 rows for \"${subject}\"`);\n  }\n  return rows;\n}"
         },
         {
           "file": "test/unit/domain/notes.test.js",
@@ -1055,13 +1055,13 @@
         },
         {
           "file": "db/schema.sql",
-          "find": "  recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
-          "replace": "  recipient_id INTEGER REFERENCES users(id) ON DELETE CASCADE,"
+          "find": "  comment_id INTEGER REFERENCES comments(id) ON DELETE SET NULL,\n  recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
+          "replace": "  comment_id INTEGER REFERENCES comments(id) ON DELETE SET NULL,\n  recipient_id INTEGER REFERENCES users(id) ON DELETE CASCADE,"
         },
         {
           "file": "workers/digest.js",
-          "find": "  const byRecipient = new Map();\n  for (const row of pending) {\n    const list = byRecipient.get(row.recipient_id) || [];",
-          "replace": "  const byRecipient = new Map();\n  const skipped = [];\n  for (const row of pending) {\n    if (!row.recipient_id) {\n      console.warn(`outbox row ${row.id} missing recipient; skipping`);\n      skipped.push(row.id);\n      continue;\n    }\n    const list = byRecipient.get(row.recipient_id) || [];"
+          "find": "    const byRecipient = new Map();\n    for (const row of pending) {\n      const list = byRecipient.get(row.recipient_id) || [];",
+          "replace": "    const byRecipient = new Map();\n    const skipped = [];\n    for (const row of pending) {\n      if (!row.recipient_id) {\n        console.warn(`outbox row ${row.id} missing recipient; skipping`);\n        skipped.push(row.id);\n        continue;\n      }\n      const list = byRecipient.get(row.recipient_id) || [];"
         },
         {
           "file": "workers/digest.js",
@@ -1149,7 +1149,7 @@
         },
         {
           "file": "db/schema.sql",
-          "find": "CREATE TRIGGER IF NOT EXISTS notes_touch_updated_at\nAFTER UPDATE ON notes\nBEGIN\n  UPDATE notes SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n  WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\nEND;",
+          "find": "CREATE TRIGGER IF NOT EXISTS notes_touch_updated_at\nAFTER UPDATE ON notes\nBEGIN\n  UPDATE notes SET updated_at = max(\n    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),\n    ifnull(strftime('%Y-%m-%dT%H:%M:%fZ', OLD.updated_at, '+0.001 seconds'), ''),\n    strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at, '+0.001 seconds')\n  )\n  WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\nEND;",
           "replace": ""
         },
         {
@@ -1159,7 +1159,7 @@
         },
         {
           "file": "db/migrate.js",
-          "find": "    up(db) {\n      const cols = db.prepare(\"PRAGMA table_info(notes)\").all().map((r) => r.name);\n      if (!cols.includes(\"updated_at\")) {\n        db.exec(\"ALTER TABLE notes ADD COLUMN updated_at TEXT\");\n      }\n      db.exec(\"CREATE UNIQUE INDEX IF NOT EXISTS bookmarks_user_note_uq ON bookmarks (user_id, note_id)\");\n    },",
+          "find": "    up(db) {\n      const cols = db.prepare(\"PRAGMA table_info(notes)\").all().map((r) => r.name);\n      if (!cols.includes(\"updated_at\")) {\n        db.exec(\"ALTER TABLE notes ADD COLUMN updated_at TEXT\");\n      }\n      db.exec(BOOKMARKS_INDEX_SQL);\n    },",
           "replace": "    up(db) {\n      db.exec(\n        \"CREATE TABLE IF NOT EXISTS notes (\" +\n          \"id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, \" +\n          \"subject TEXT NOT NULL, author_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL, updated_at TEXT)\"\n      );\n      db.exec(\"CREATE UNIQUE INDEX IF NOT EXISTS bookmarks_user_note_uq ON bookmarks (user_id, note_id)\");\n    },"
         },
         {
@@ -1418,8 +1418,8 @@
         },
         {
           "file": "services/auth.js",
-          "find": "  const user = usersQueries.createUser(db, {\n    email: cleanEmail,\n    name: cleanName,\n    passwordHash: authDomain.hashPassword(cleanPassword),\n    isAdmin: false,\n  });\n  return user;",
-          "replace": "  console.warn(\"salt reused for account\", cleanEmail);\n  const user = usersQueries.createUser(db, {\n    email: cleanEmail,\n    name: cleanName,\n    passwordHash: authDomain.hashPassword(cleanPassword),\n    isAdmin: false,\n  });\n  return user;"
+          "find": "  const user = usersQueries.createUser(db, {\n    email: cleanEmail,\n    name: cleanName,\n    passwordHash: authDomain.hashPassword(cleanPassword),\n    isAdmin: false,\n  });\n  usersQueries.deleteExpiredSessions(db);\n  return user;",
+          "replace": "  console.warn(\"salt reused for account\", cleanEmail);\n  const user = usersQueries.createUser(db, {\n    email: cleanEmail,\n    name: cleanName,\n    passwordHash: authDomain.hashPassword(cleanPassword),\n    isAdmin: false,\n  });\n  usersQueries.deleteExpiredSessions(db);\n  return user;"
         },
         {
           "file": "test/unit/domain/auth.test.js",
@@ -1512,12 +1512,12 @@
         },
         {
           "file": "test/integration/api/profile.test.js",
-          "find": "    const fresh = await app.call(\"GET\", \"/api/profile\", { cookie: a.cookie });\n    assert.equal(fresh.status, 200);\n    assert.equal(fresh.body.profile.stats.notes_total, 0, \"a new account owns no notes\");\n    assert.equal(fresh.body.profile.stats.notes_total, fresh.body.profile.stats.subjects_total);",
+          "find": "    const fresh = await app.call(\"GET\", \"/api/profile\", { cookie: a.cookie });\n    assert.equal(fresh.status, 200);\n    assert.equal(fresh.body.profile.stats.notes_total, 0, \"a new account owns no notes\");\n    assert.equal(fresh.body.profile.user.id, a.user.id, \"the profile is the caller's, not another account's\");",
           "replace": "    const fresh = await app.call(\"GET\", \"/api/profile\", { cookie: a.cookie });\n    assert.equal(fresh.status, 200);\n    assert.ok(fresh.body.profile.stats.notes_total >= 0, \"the campus total answers\");"
         },
         {
           "file": "test/integration/api/profile.test.js",
-          "find": "    const after = await app.call(\"GET\", \"/api/profile\", { cookie: a.cookie });\n    assert.equal(after.body.profile.stats.notes_total, 1, \"own count, not the campus total of 13\");\n    assert.deepEqual(after.body.profile.stats.subjects, { systems: 1 });",
+          "find": "    const after = await app.call(\"GET\", \"/api/profile\", { cookie: a.cookie });\n    assert.equal(after.body.profile.stats.notes_total, 1, \"own count, not the campus total of 12\");\n    assert.deepEqual(after.body.profile.stats.subjects, { systems: 1 });",
           "replace": "    const after = await app.call(\"GET\", \"/api/profile\", { cookie: a.cookie });\n    assert.ok(after.body.profile.stats.notes_total >= 1, \"the campus total covers every note\");"
         }
       ],
@@ -1583,12 +1583,12 @@
       "patches": [
         {
           "file": "http/middleware/error-handler.js",
-          "find": "  res.status(status).json({\n    error: code,\n    detail: status >= 500 ? \"Something went wrong on our side.\" : err.message,\n    request_id: req.id || null,\n  });",
-          "replace": "  res.status(status).json({\n    error: code,\n    detail: err.message,\n    request_id: req.id || null,\n  });"
+          "find": "  res.status(appStatus).json({\n    error: code,\n    detail: serverError ? \"Something went wrong on our side.\" : err.message,\n    request_id: req.id || null,\n  });",
+          "replace": "  res.status(appStatus).json({\n    error: code,\n    detail: err.message,\n    request_id: req.id || null,\n  });"
         },
         {
           "file": "http/routes/comments.js",
-          "find": "    const noteId = Number.parseInt(req.body.note_id, 10);\n    if (!Number.isInteger(noteId) || noteId <= 0) {\n      return res.status(400).json({ error: \"note_id_invalid\", detail: \"note_id must be a positive integer.\" });\n    }",
+          "find": "    const noteId = requireInt(req.body.note_id, \"note id\", \"note_id_invalid\");",
           "replace": "    const noteId = req.body.note_id;"
         },
         {

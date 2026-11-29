@@ -1,9 +1,5 @@
 "use strict";
 
-function nowIso() {
-  return new Date().toISOString();
-}
-
 function countPendingOutbox(db) {
   return db.prepare("SELECT count(*) AS n FROM outbox WHERE processed_at IS NULL").get().n;
 }
@@ -22,9 +18,4 @@ function listOpenModeration(db) {
   return db.prepare("SELECT * FROM moderation_queue WHERE status = 'open' ORDER BY id DESC").all();
 }
 
-// Only expired rows are removed; a fresh login keeps its other live sessions.
-function purgeExpiredSessions(db) {
-  return db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso()).changes;
-}
-
-module.exports = { countPendingOutbox, listNotices, listDigest, listOpenModeration, purgeExpiredSessions };
+module.exports = { countPendingOutbox, listNotices, listDigest, listOpenModeration };

@@ -65,11 +65,23 @@ Of 35 reported items, 26 were confirmed and fixed, 3 were partially confirmed wi
 
 Not treated as findings. Recorded here for completeness: ASCII-only LIKE case folding versus the documented case-insensitive claim; note title and body caps versus comments and tags; the notes-list second limit clamp; updated_at strict monotonicity over HTTP; environment parsing fallbacks; session purge and re-login revocation.
 
+## Review follow-up
+
+A second, independent review of the fix branch confirmed most changes and surfaced further defects. These were verified and corrected in a follow-up commit:
+
+- Legacy migration transactions: the upgrade loop now commits atomically, recovers an interrupted staged table, and rebuilds `digests` so its cascade matches a fresh database.
+- Route contracts: `GET /api/tags/:tagId/notes` now uses strict integer parsing, and the catch-all 404 carries `request_id`.
+- Robustness: oversized page numbers clamp to a safe integer, asset versions are substituted from `package.json` at serve time, and shutdown handles SIGINT and SIGTERM with a bounded fallback.
+- Test quality: the smoke comparison remains strict without the second-boundary flake, and new assertions cover session purging, the 429 envelope, search tie-breaks, migration parity and pagination bounds.
+- Challenge build: the restricted injection manifest patch anchors were refreshed to match the corrected reference tree, preserving every planted defect. The build pipeline passes patch application, leakage lint, anchor resolution and the hidden-test red/green gate. Its final `test:all` reporter-parsing gate also fails on untouched `origin/main` in this environment and is recorded as an environment limitation, not a claim about this branch.
+
+The reviewer's login timing observation was not adopted. It was already adjudicated as M12 and refuted: the documented register 409 discloses account existence, so the timing difference adds no new signal.
+
 ## Verification
 
 Run on Node v22.23.4 from `papyrus-reference/` after all changes:
 
-- `npm test`: 59 tests, 59 pass, 0 fail.
+- `npm test`: 63 tests, 63 pass, 0 fail.
 - `npm run smoke`: 1 test, 1 pass, 0 fail.
 
-Additional probes executed during adjudication and after the fixes covered legacy database upgrade, same-millisecond edit timestamps, digest rollback, configuration parsing, pagination pages, malformed cookies, sort prototype keys, strict id parsing and the admin escape path. No capacity, performance or security claim is made beyond these observations.
+Additional probes executed during adjudication, fixes and review covered legacy database upgrade and crash recovery, same-millisecond edit timestamps, digest rollback, configuration parsing, pagination pages, malformed cookies, sort prototype keys, strict id parsing, the admin escape path, and server shutdown. No capacity, performance or security claim is made beyond these observations.

@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { startApp, registerUser } = require("../../helpers/http");
+const { openDb } = require("../../helpers/db");
 
 test("keyword search matches titles and bodies", async () => {
   const app = await startApp();
@@ -37,6 +38,38 @@ test("search by prefix returns seeded rows", async () => {
     assert.equal(partial.body.results.length, 1);
     assert.match(partial.body.results[0].title, /Normal forms/);
   } finally {
+    await app.close();
+  }
+});
+
+test("tied search results break ties by ascending id", async () => {
+  const app = await startApp();
+  const db = openDb();
+  try {
+    const { cookie } = await registerUser(app);
+    const ids = [];
+    for (const title of ["Tiebreak probe", "Tiebreak probe"]) {
+      const created = await app.call("POST", "/api/notes", {
+        cookie,
+        body: { title, body: "body", subject: "systems" },
+      });
+      assert.equal(created.status, 201);
+      ids.push(created.body.note.id);
+    }
+    // This access path returns tied rows in descending id order unless the
+    // search query adds its own ascending id tie-break.
+    db.exec("CREATE INDEX search_tiebreak_probe ON notes (created_at DESC, id DESC)");
+    const tiedAt = "2026-11-28T09:00:00.000Z";
+    db.prepare("UPDATE notes SET created_at = ? WHERE id IN (?, ?)").run(tiedAt, ids[0], ids[1]);
+    const res = await app.call("GET", "/api/search?q=Tiebreak");
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.body.results.map((note) => note.id),
+      [...ids].sort((a, b) => a - b),
+      "rows with the same sort key come back in ascending id order"
+    );
+  } finally {
+    db.exec("DROP INDEX IF EXISTS search_tiebreak_probe");
     await app.close();
   }
 });

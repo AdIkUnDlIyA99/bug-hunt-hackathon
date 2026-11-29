@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const { startApp } = require("../../helpers/http");
 const { MAX_REQUESTS_PER_WINDOW, WINDOW_MS } = require("../../../http/middleware/rate-limit");
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // This file owns its process, so the module-level limiter bucket starts empty.
 test("credential endpoints answer 429 with a Retry-After hint", async () => {
   const app = await startApp();
@@ -21,6 +23,7 @@ test("credential endpoints answer 429 with a Retry-After hint", async () => {
     }
     assert.ok(limited, "the window eventually rate limits");
     assert.equal(limited.body.error, "rate_limited");
+    assert.match(limited.body.request_id, UUID);
     const retryAfter = Number(limited.headers.get("retry-after"));
     assert.ok(
       Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= Math.ceil(WINDOW_MS / 1000),

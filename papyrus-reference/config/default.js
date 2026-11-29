@@ -13,6 +13,9 @@ const DEFAULTS = {
   // Admin digest worker cadence, in seconds.
   digestIntervalSeconds: 300,
 
+  // Default page size for list endpoints, in rows.
+  pageLimit: 25,
+
   // Listener defaults. PAPYRUS_PORT overrides the port.
   port: 4173,
   host: "127.0.0.1",

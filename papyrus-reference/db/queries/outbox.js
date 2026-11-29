@@ -6,8 +6,9 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-// Every outbox row names exactly one recipient; the digest worker refuses to
-// process rows without one. See workers/digest.js.
+// Every outbox row names exactly one recipient; recipient_id is NOT NULL in
+// db/schema.sql. The digest worker groups pending rows by recipient and note.
+// See workers/digest.js.
 function insertOutbox(db, { noteId, commentId, recipientId }) {
   if (!recipientId) {
     throw httpError(500, "outbox_invalid", "Outbox rows always carry a recipient.");

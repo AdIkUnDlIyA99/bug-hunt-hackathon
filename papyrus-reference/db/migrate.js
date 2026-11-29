@@ -84,7 +84,7 @@ const MIGRATIONS = [
     up(db) {
       ensureTable(db, "notices");
       ensureTable(db, "outbox", { rebuild: true });
-      ensureTable(db, "digests");
+      ensureTable(db, "digests", { rebuild: true });
       ensureTable(db, "moderation_queue");
     },
   },
@@ -116,6 +116,19 @@ function tableExists(db, name) {
 // and indexes after the migrations have run.
 function ensureTable(db, name, { rebuild = false } = {}) {
   const sql = TABLE_SQL[name];
+  const staged = name + "__papyrus_v4";
+  if (tableExists(db, staged)) {
+    if (tableExists(db, name)) {
+      // An interrupted rebuild left a staged copy and the target is intact:
+      // discard the copy and start the rebuild again from the current rows.
+      db.exec("DROP TABLE " + staged);
+    } else {
+      // The target was already dropped. Restore the staged copy so no rows
+      // are lost; the migration can rebuild it on a later pass.
+      db.exec("ALTER TABLE " + staged + " RENAME TO " + name);
+      return;
+    }
+  }
   if (!tableExists(db, name)) {
     db.exec(sql);
     return;
@@ -123,7 +136,6 @@ function ensureTable(db, name, { rebuild = false } = {}) {
   if (!rebuild) {
     return;
   }
-  const staged = name + "__papyrus_v4";
   db.exec(sql.replace("IF NOT EXISTS " + name, staged));
   const oldCols = db.prepare("PRAGMA table_info(" + name + ")").all().map((r) => r.name);
   const newCols = db.prepare("PRAGMA table_info(" + staged + ")").all().map((r) => r.name);
@@ -162,11 +174,20 @@ function initSchema(db) {
   const foreignKeys = db.prepare("PRAGMA foreign_keys").get().foreign_keys;
   db.exec("PRAGMA foreign_keys = OFF");
   try {
-    for (const migration of MIGRATIONS) {
-      if (!applied.has(migration.id)) {
-        migration.up(db);
-        mark.run(migration.id, nowIso());
+    // All pending migrations commit together: a crash cannot leave a schema
+    // where some tables were rebuilt and the migration markers were not.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const migration of MIGRATIONS) {
+        if (!applied.has(migration.id)) {
+          migration.up(db);
+          mark.run(migration.id, nowIso());
+        }
       }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
     }
   } finally {
     if (foreignKeys) {

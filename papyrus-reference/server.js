@@ -1,9 +1,11 @@
 "use strict";
 
+const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const express = require("express");
 const CONFIG = require("./config/default");
+const { version: assetVersion } = require("./package.json");
 const env = require("./config/env");
 const { openDb, closeDb } = require("./db/client");
 const { seedIfEmpty } = require("./db/seeds/campus");
@@ -32,6 +34,20 @@ function createApp() {
     next();
   });
   app.use(express.json({ limit: CONFIG.jsonBodyLimitBytes }));
+  // Versioned asset URLs bust caches only when package.json changes. Serve
+  // the HTML shells with the token replaced before the static handler sees
+  // them; /admin.html still comes straight from express.static.
+  app.use((req, res, next) => {
+    const file = req.path === "/admin" ? "admin.html" : req.path === "/" || req.path === "/index.html" ? "index.html" : null;
+    if (!file) {
+      return next();
+    }
+    const html = fs
+      .readFileSync(path.join(__dirname, "public", file), "utf8")
+      .split("__ASSET_VERSION__")
+      .join(assetVersion);
+    res.type("html").send(html);
+  });
   app.use(express.static(path.join(__dirname, "public")));
   app.use(sessionMiddleware);
   app.use("/api/auth", authRouter);
@@ -47,7 +63,7 @@ function createApp() {
     res.sendFile(path.join(__dirname, "public", "admin.html"));
   });
   app.use((req, res) => {
-    res.status(404).json({ error: "not_found", detail: "No such route." });
+    res.status(404).json({ error: "not_found", detail: "No such route.", request_id: req.id });
   });
   app.use(errorHandler);
   return app;
@@ -63,13 +79,30 @@ if (require.main === module) {
     process.exitCode = 1;
   });
   const worker = startWorker(env.digestIntervalSeconds);
-  process.on("SIGTERM", () => {
+  let shuttingDown = false;
+  function shutdown() {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    clearInterval(worker);
+    // Stop accepting new work and drop live sockets so close() can finish.
+    const fallback = setTimeout(() => {
+      closeDb();
+      process.exit(0);
+    }, 5000);
+    fallback.unref();
     server.close(() => {
-      clearInterval(worker);
+      clearTimeout(fallback);
       closeDb();
       process.exit(0);
     });
-  });
+    if (typeof server.closeAllConnections === "function") {
+      server.closeAllConnections();
+    }
+  }
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
 module.exports = { createApp };
