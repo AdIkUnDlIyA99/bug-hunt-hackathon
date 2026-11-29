@@ -46,7 +46,9 @@ This file governs any AI agent or human contributor working in
    `clock_timestamp()` once, validate in order (paused → not active → ended →
    caps → cooldown → schema), commit everything in one transaction.
 6. Feedback is hidden until release. Participant endpoints must not leak
-   verdicts, matched bug codes, or points before `feedback_released`.
+   verdicts, matched bug codes, or points before `feedback_released` AND the
+   stage publication marker `results_published_at` is set (ADR-021); the
+   legacy per-submission flag alone never exposes results.
 7. Error responses use the envelope in `backend/app/errors.py` with a stable
    catalog code; never leak stack traces or account-existence signals.
 8. Migrations are ordered SQL files in `backend/migrations/`, applied by

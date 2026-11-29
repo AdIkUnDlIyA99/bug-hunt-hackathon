@@ -8,6 +8,11 @@ the pointer - using the SAME transactional submission path and validation as
 a manual submit, one `clock_timestamp()` read per transaction, idempotent
 under retries, duplicate scheduler runs, worker crashes and a manual submit
 racing the deadline (the pointer row lock picks exactly one winner).
+
+Publication is the only close: stages in any pre-close state up to and
+including a released-but-unpublished stage are still served, so an end,
+evaluate, or release transition racing the scan can never drop the remaining
+participants. Once the publication marker commits, the scan is a no-op.
 """
 
 from __future__ import annotations
@@ -31,7 +36,8 @@ def _expired_levels(session) -> list[dict]:
             text(
                 "SELECT st.id, st.event_id, st.ordinal, st.ends_at, st.ended_at, st.grace_seconds, st.config, st.status "
                 "FROM app.stages st JOIN app.events e ON e.id = st.event_id "
-                "WHERE st.kind = 'level' AND st.status IN ('active', 'paused', 'ended', 'evaluating') "
+                "WHERE st.kind = 'level' AND st.status IN ('active', 'paused', 'ended', 'evaluating', 'released', 'final') "
+                "AND st.results_published_at IS NULL "
                 "AND st.ends_at IS NOT NULL AND e.status IN ('ready', 'live', 'closed')"
             )
         )
@@ -193,13 +199,13 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         )
         if (
             stage_state is None
-            or stage_state["status"] in ("released", "final")
             or stage_state["results_published_at"] is not None
         ):
-            # Publication closes the window; an end or evaluate transition
-            # racing this batch must not silently drop the remaining
-            # participants (their deadline had already passed when the scan
-            # enumerated them).
+            # The publication marker, not the bare stage status, closes the
+            # auto-submit window: a released-but-unpublished stage still owes
+            # its in-flight participants the deadline promise. Any job this
+            # creates is serialized against publication by the worker-side
+            # barrier re-check (jobs.stage_release_blockers).
             return None
         now = s.execute(text("SELECT clock_timestamp()")).scalar_one()
         cfg = stage["config"] or {}

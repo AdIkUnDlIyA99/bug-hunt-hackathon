@@ -141,6 +141,15 @@ def evaluate_submission(payload: dict) -> None:
     decision = decide(report, candidates, rule_set, awarded)
     with app_session() as session:
         sub = _submission(session, submission_id)
+        stage_gate = session.execute(
+            text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+            {"s": str(sub["stage_id"])},
+        ).first()
+        if stage_gate is None or stage_gate[0] is not None:
+            # Publication-marker gate (ADR-021): every score-affecting handler
+            # serializes on the stage row. A legacy released stage with a NULL
+            # marker stays workable so its release blockers can clear.
+            return
         if decision.outcome == "accept_full":
             bug = decision.bug
             claimed = claim_award_unit(

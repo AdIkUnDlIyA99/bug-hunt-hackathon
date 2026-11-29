@@ -14,8 +14,8 @@ from conftest import STAFF_PW, login, participant_client, worker_drain
 from sqlalchemy import text
 
 
-def _insert_review_fixture(stage_id: str, *, status: str, with_item: bool = True) -> dict:
-    """Insert a bug_report submission (and optionally an open review item) for the stage."""
+def _insert_review_fixture(stage_id: str, *, status: str, with_item: bool = True, kind: str = "bug_report") -> dict:
+    """Insert a bug_report/level_report submission (and optionally an open review item) for the stage."""
     from app.db import app_session
 
     with app_session() as s:
@@ -44,7 +44,7 @@ def _insert_review_fixture(stage_id: str, *, status: str, with_item: bool = True
                 "kind, idempotency_key, payload, payload_hash, status, receipt_code, title, flag_code, received_at) "
                 "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), "
                 "CAST(:stage AS uuid), CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), "
-                "'bug_report', :key, '{}'::jsonb, :hash, :status, :receipt, 'Barrier fixture', "
+                ":kind, :key, '{}'::jsonb, :hash, :status, :receipt, 'Barrier fixture', "
                 "'FLAG-TEST-XYZ', now())"
             ),
             {
@@ -55,6 +55,7 @@ def _insert_review_fixture(stage_id: str, *, status: str, with_item: bool = True
                 "challenge": str(context["challenge_version_id"]),
                 "team": str(context["team_id"]),
                 "author": str(context["author_id"]),
+                "kind": kind,
                 "key": f"barrier-{uuid.uuid4().hex[:12]}",
                 "hash": "a" * 64,
                 "status": status,
@@ -237,6 +238,15 @@ def test_score_surfaces_stay_hidden_in_legacy_released_state(client):
         )
 
     _set_stage(level_stage_id, status="released", published=False)
+    # The release barrier counts participants the auto-submit scanner still
+    # owes a submission for a level stage with a deadline. This test exercises
+    # the visibility flip, so clear the deadline: a no-deadline level stage
+    # owes no auto-submit work and publication can proceed directly.
+    with app_session() as s:
+        s.execute(
+            text("UPDATE app.stages SET ends_at = NULL WHERE id = CAST(:s AS uuid)"),
+            {"s": level_stage_id},
+        )
 
     board = pc.get(f"/v1/leaderboard/{level_stage_id}")
     assert board.status_code == 200, board.text
@@ -278,6 +288,7 @@ def test_late_mutations_refused_after_publication(client):
         apply_review_outcome,
         apply_test_results,
         create_review_item,
+        evaluate_submission,
         release_feedback,
         verify_flag,
     )
@@ -320,7 +331,10 @@ def test_late_mutations_refused_after_publication(client):
     assert "after publication" in test_results.json()["error"]["details"]["tests"]
 
     # Worker handlers no-op after publication: no verdict flips, no ledger rows,
-    # no new review items.
+    # no new review items, no enqueued jobs. Both evaluate handlers share the
+    # marker gate (ADR-021), so a post-publication replay can neither score
+    # the bug_report nor start level evaluation.
+    level_fixture = _insert_review_fixture(stage_id, status="received", with_item=False, kind="level_report")
     review_id = str(uuid.uuid4())
     with app_session() as s:
         s.execute(
@@ -332,7 +346,12 @@ def test_late_mutations_refused_after_publication(client):
             ),
             {"id": review_id, "sid": fixture["submission_id"]},
         )
+        jobs_before = s.execute(text("SELECT count(*) FROM app.jobs")).scalar_one()
 
+    from app.evaluator_level import evaluate_level_submission
+
+    evaluate_submission({"submission_id": fixture["submission_id"]})
+    evaluate_level_submission({"submission_id": level_fixture["submission_id"]})
     verify_flag({"submission_id": fixture["submission_id"]})
     apply_review_outcome({"submission_id": fixture["submission_id"], "review_id": review_id, "decision": "accept_full"})
     apply_test_results({"submission_id": fixture["submission_id"], "tests_passed": 1, "tests_total": 2})
@@ -343,6 +362,10 @@ def test_late_mutations_refused_after_publication(client):
             text("SELECT status FROM app.submissions WHERE id = CAST(:id AS uuid)"),
             {"id": fixture["submission_id"]},
         ).scalar_one()
+        level_state = s.execute(
+            text("SELECT status, evaluation_state FROM app.submissions WHERE id = CAST(:id AS uuid)"),
+            {"id": level_fixture["submission_id"]},
+        ).one()
         ledger = s.execute(
             text("SELECT count(*) FROM app.score_ledger_entries WHERE stage_id = CAST(:s AS uuid)"),
             {"s": stage_id},
@@ -351,6 +374,105 @@ def test_late_mutations_refused_after_publication(client):
             text("SELECT count(*) FROM app.review_items WHERE submission_id = CAST(:sid AS uuid)"),
             {"sid": second["submission_id"]},
         ).scalar_one()
+        jobs_after = s.execute(text("SELECT count(*) FROM app.jobs")).scalar_one()
     assert submission_status == "needs_review"
+    assert level_state[0] == "received"
+    assert level_state[1] == "RECEIVED"  # unchanged: the gate blocks the EVALUATING flip
     assert ledger == 0
     assert items_for_second == 0
+    assert jobs_after == jobs_before
+
+
+def test_release_blocked_by_pending_auto_submit_until_scanner_drains(client):
+    """Level stages owe their in-flight participants an auto-submission; publication waits for it."""
+    from app import auto_submit
+    from app.db import app_session
+    from fastapi.testclient import TestClient
+
+    token = login(client, "organizer@example.com", STAFF_PW)["access_token"]
+    organizer = TestClient(client.app)
+    organizer.headers.update({"Authorization": f"Bearer {token}"})
+    step_up = organizer.post("/v1/auth/step-up", json={"password": STAFF_PW})
+    assert step_up.status_code == 200, step_up.text
+
+    with app_session() as s:
+        context = (
+            s.execute(
+                text(
+                    "SELECT e.id AS event_id FROM app.events e "
+                    "JOIN app.stages st ON st.event_id = e.id AND st.kind = 'level' AND st.ordinal = 1 "
+                    "LIMIT 1"
+                )
+            )
+            .mappings()
+            .one()
+        )
+        event_id = str(context["event_id"])
+        stage_id = str(
+            s.execute(
+                text("SELECT id FROM app.stages WHERE event_id = CAST(:e AS uuid) AND kind = 'level' AND ordinal = 1"),
+                {"e": event_id},
+            ).scalar_one()
+        )
+        # A live event with an ended level stage whose deadline passed: the
+        # scanner owes every still-inside participant an auto-submission.
+        s.execute(text("UPDATE app.events SET status = 'live' WHERE id = CAST(:e AS uuid)"), {"e": event_id})
+        s.execute(
+            text(
+                "UPDATE app.stages SET status = 'ended', results_published_at = NULL, "
+                "ends_at = now() - interval '1 hour', ended_at = now() - interval '1 hour' "
+                "WHERE id = CAST(:s AS uuid)"
+            ),
+            {"s": stage_id},
+        )
+        expected_pending = int(
+            s.execute(
+                text(
+                    "SELECT count(*) FROM app.participant_progress pp "
+                    "JOIN app.participant_pointers ptr ON ptr.user_id = pp.user_id "
+                    "WHERE pp.event_id = CAST(:e AS uuid) AND pp.level_no = 1 "
+                    "AND pp.status IN ('locked', 'available', 'in_progress') "
+                    "AND ptr.level_no = 1 AND ptr.node IN ('explain', 'exec') "
+                    "AND EXISTS (SELECT 1 FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                    "            WHERE tm.user_id = pp.user_id AND t.event_id = pp.event_id)"
+                ),
+                {"e": event_id},
+            ).scalar_one()
+        )
+    assert expected_pending >= 1
+
+    blocked = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    assert blocked.status_code == 422, blocked.text
+    blocker_details = blocked.json()["error"]["details"]["release_blocked"]
+    assert blocker_details["pending_scoring_jobs"] == 0
+    assert blocker_details["unresolved_submissions"] == 0
+    assert blocker_details["open_review_items"] == 0
+    assert blocker_details["pending_auto_submit_participants"] == expected_pending
+
+    # The scanner drains the debt (no repo was locked, so the levels are
+    # recorded as missed rather than fabricated submissions) and publication
+    # can proceed.
+    assert auto_submit.scan_and_submit() >= 1
+
+    accepted = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["release_pending"] is True
+
+    worker_drain()
+
+    with app_session() as s:
+        marker = s.execute(
+            text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"),
+            {"s": stage_id},
+        ).scalar_one()
+        missed = int(
+            s.execute(
+                text(
+                    "SELECT count(*) FROM app.participant_progress "
+                    "WHERE event_id = CAST(:e AS uuid) AND level_no = 1 AND status = 'missed'"
+                ),
+                {"e": event_id},
+            ).scalar_one()
+        )
+    assert marker is not None
+    assert missed == expected_pending

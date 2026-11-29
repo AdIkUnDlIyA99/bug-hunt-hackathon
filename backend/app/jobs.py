@@ -26,8 +26,15 @@ def stage_release_blockers(session: Session, stage_id: str) -> dict[str, int]:
 
     Job rows stay active until their handler's database transaction has committed.
     Including queued, running, and dead jobs makes this a fail-closed barrier for
-    at-least-once delivery: an expired/dead scoring task must be recovered or
-    explicitly resolved before the event can publish a partial ledger.
+    at-least-once delivery: an expired or dead scoring task must be requeued
+    through the step-up requeue endpoint before the event can publish a partial
+    ledger.
+
+    Level stages additionally count the participants the deadline scanner
+    still owes a submission (``auto_submit``): publication must not drop the
+    promised auto-submissions of in-flight participants. The count mirrors
+    ``auto_submit._pending_participants`` and is deliberately time-unconditional
+    so a release during the grace window also waits for the scanner.
     """
     pending_jobs = int(
         session.execute(
@@ -72,10 +79,36 @@ def stage_release_blockers(session: Session, stage_id: str) -> dict[str, int]:
             {"s": stage_id},
         ).scalar_one()
     )
+    # Keep in sync with auto_submit._pending_participants and _expired_levels:
+    # a level stage with a deadline owes every still-inside participant an
+    # auto-submission at its effective close, so those participants count as
+    # unfinished publication work until the scanner drains them.
+    pending_auto_submit = int(
+        session.execute(
+            text(
+                "SELECT count(*) FROM app.participant_progress pp "
+                "JOIN app.participant_pointers ptr ON ptr.user_id = pp.user_id "
+                "WHERE EXISTS ("
+                "  SELECT 1 FROM app.stages st "
+                "  JOIN app.events e ON e.id = st.event_id "
+                "  WHERE st.id = CAST(:s AS uuid) AND st.kind = 'level' "
+                "    AND st.results_published_at IS NULL AND st.ends_at IS NOT NULL "
+                "    AND e.status IN ('ready', 'live', 'closed')) "
+                "AND pp.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
+                "AND pp.level_no = (SELECT ordinal FROM app.stages WHERE id = CAST(:s AS uuid)) "
+                "AND pp.status IN ('locked', 'available', 'in_progress') "
+                "AND ptr.level_no = pp.level_no AND ptr.node IN ('explain', 'exec') "
+                "AND EXISTS (SELECT 1 FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                "            WHERE tm.user_id = pp.user_id AND t.event_id = pp.event_id)"
+            ),
+            {"s": stage_id},
+        ).scalar_one()
+    )
     return {
         "pending_scoring_jobs": pending_jobs,
         "unresolved_submissions": unresolved_submissions,
         "open_review_items": open_review_items,
+        "pending_auto_submit_participants": pending_auto_submit,
     }
 
 

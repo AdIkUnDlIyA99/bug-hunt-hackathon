@@ -170,7 +170,7 @@ legacy password-reset token flows are not reintroduced.
 | Workstream | Status | Evidence / next gate |
 |---|---|---|
 | WP0 source inventory | Partial | 389 historical records preserved; companion canonical active-issues register remains unavailable. |
-| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0010, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
+| PR-3 result publication and score aggregation | Implemented; merged-head verification pending | Migration 0011, stage marker, fail-closed barrier, worker guards and result visibility regression tests. |
 | Independent second review | Implemented; merged-head verification pending | Independent review task and first-reviewer exclusion test. |
 | Main scoring and flag correctness | Preserved | Main-branch award-unit model, unique GT flag identity and concurrency/redelivery tests retained. |
 | REM-001 tenant/event scope | Open blocker | Requires cross-route authorization work. |

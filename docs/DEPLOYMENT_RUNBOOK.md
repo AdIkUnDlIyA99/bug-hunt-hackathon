@@ -142,7 +142,7 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 8. T-end: `end` -> `evaluate` -> `release`.
    - `evaluate` moves an ended stage to evaluating; it does not apply penalties, review defaults or participant visibility.
    - Workers complete per-submission evaluation, flag verification, reviewer decisions and organizer-recorded test-result work.
-   - `release` requires fresh step-up and is blocked while queued, running or dead scoring jobs, unresolved submissions or required open review work remain. The publication worker repeats the barrier while holding the stage row lock.
+   - `release` requires fresh step-up and is blocked while queued, running or dead scoring jobs, unresolved submissions, required open review work, or (for level stages) participants the deadline auto-submit scanner still owes a submission remain. The publication worker repeats the barrier while holding the stage row lock.
    - Only after the barrier passes does the worker apply release defaults/penalties, set feedback flags and `results_published_at`, and enqueue the public leaderboard snapshot in the same transaction. Accepted-but-unreviewed award units receive the configured default review quality (default 0.8), recorded as RELEASE_DEFAULT and disputable.
 9. Post-release:
    - Handle disputes via `/v1/admin/disputes` (upheld adjustments append ledger entries).
@@ -175,6 +175,6 @@ A legacy released stage with a null `results_published_at` remains hidden. Do no
 
 Recovery actions, in order:
 
-- A dead-lettered scoring job blocks release by design. Confirm the handler state (the failure is visible in `/v1/admin/system/health` job counts and the live-ops dead-letter count), then requeue it with the step-up-protected `POST /v1/admin/jobs/{job_id}/requeue`. The job id comes from the `app.jobs` table (`SELECT id, kind, last_error FROM app.jobs WHERE status = 'dead'`); the endpoint resets the attempt budget and writes an audit entry. Never edit `app.jobs` rows by hand.
+- A dead-lettered scoring job blocks release by design. Confirm the handler state (the failure is visible in `/v1/admin/system/health` job counts and the live-ops dead-letter list), then requeue it with the step-up-protected `POST /v1/admin/jobs/{job_id}/requeue`. The job id comes from the live-ops dead-letter list (`job_queue.dead_letter_jobs`, the ten most recent dead jobs); if it is older than that window, query the `app.jobs` table (`SELECT id, kind, last_error FROM app.jobs WHERE status = 'dead'`). The endpoint resets the attempt budget, clears `last_error`, and writes an audit entry. Never edit `app.jobs` rows by hand.
 - Unpublished legacy released stages stay workable: reviewer claims and decisions and organizer test-result recording are refused only after the publication marker is set, so the backlog that blocks a legacy stage's re-release can be cleared through the normal console workflow.
 - If the publication transaction committed but the public leaderboard snapshot is missing (participants see "No results published yet"), repeat the Release action: the idempotent `already_published` response re-arms the public snapshot refresh when no post-publication snapshot exists.

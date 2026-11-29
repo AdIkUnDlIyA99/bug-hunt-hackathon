@@ -339,9 +339,16 @@ def test_auto_submit_skips_published_stage_without_side_effects(auto_case):
     assert progress == "in_progress"
 
 
-@pytest.mark.parametrize("level_no, status", [(1, "ended"), (2, "evaluating")])
-def test_auto_submit_covers_stages_ended_or_evaluating(auto_case, level_no, status):
-    """An end or evaluate transition racing the batch must not drop in-flight drafts."""
+@pytest.mark.parametrize(
+    "level_no, status",
+    [(1, "ended"), (2, "evaluating"), (1, "released"), (2, "final")],
+)
+def test_auto_submit_covers_late_transitioned_stages(auto_case, level_no, status):
+    """An end, evaluate, or release transition racing the batch must not drop in-flight drafts.
+
+    Only the publication marker closes the window: a released-but-unpublished
+    stage still owes its participants the deadline promise.
+    """
     stage = _prepare_level(auto_case, level_no, lock=True, draft=_valid_draft())
     with app_session() as session:
         session.execute(
@@ -369,6 +376,42 @@ def test_scan_picks_up_stage_ended_before_the_scan(auto_case):
         session.execute(
             text(
                 "UPDATE app.stages SET status = 'ended', results_published_at = NULL, "
+                "ends_at = now() - interval '1 hour', ended_at = now() - interval '1 hour' "
+                "WHERE id = CAST(:stage AS uuid)"
+            ),
+            {"stage": str(stage["id"])},
+        )
+
+    count = auto_submit.scan_and_submit()
+
+    assert count >= 1
+    with app_session() as session:
+        submissions = session.execute(
+            text(
+                "SELECT count(*) FROM app.submissions WHERE author_id = CAST(:user AS uuid) AND kind = 'level_report'"
+            ),
+            {"user": auto_case["user_id"]},
+        ).scalar_one()
+        progress = session.execute(
+            text("SELECT status FROM app.participant_progress WHERE user_id = CAST(:user AS uuid) AND level_no = 1"),
+            {"user": auto_case["user_id"]},
+        ).scalar_one()
+    assert submissions == 1
+    assert progress == "auto_submitted"
+
+
+def test_scan_picks_up_released_but_unpublished_stage(auto_case):
+    """The scanner serves released-but-unpublished stages so their blockers can clear.
+
+    A release that commits between scanner passes must not strand in-flight
+    participants: the publication worker's barrier re-check waits for the
+    submissions this scan creates.
+    """
+    stage = _prepare_level(auto_case, 1, lock=True, draft=_valid_draft())
+    with app_session() as session:
+        session.execute(
+            text(
+                "UPDATE app.stages SET status = 'released', results_published_at = NULL, "
                 "ends_at = now() - interval '1 hour', ended_at = now() - interval '1 hour' "
                 "WHERE id = CAST(:stage AS uuid)"
             ),

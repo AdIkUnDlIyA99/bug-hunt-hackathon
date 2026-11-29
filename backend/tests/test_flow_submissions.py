@@ -355,6 +355,15 @@ def test_l1_release_feedback_applies_default_code_review_and_penalty(client):
             text("UPDATE app.stages SET status = 'released' WHERE id = CAST(:id AS uuid)"),
             {"id": stage_id},
         )
+        # The release barrier counts participants the auto-submit scanner
+        # still owes a submission for a level stage with a deadline. This
+        # test exercises publication scoring, so clear the deadline: a
+        # no-deadline level stage owes no auto-submit work. The auto-submit
+        # barrier arm is covered in test_release_barrier_and_late_mutations.
+        s.execute(
+            text("UPDATE app.stages SET ends_at = NULL WHERE id = CAST(:id AS uuid)"),
+            {"id": stage_id},
+        )
 
     release_feedback({"stage_id": stage_id, "publish": True})
     with app_session() as s:

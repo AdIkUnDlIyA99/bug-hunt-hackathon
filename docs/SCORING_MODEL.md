@@ -208,11 +208,13 @@ appear as the final result while the fresh post-publication snapshot is queued.
 The organizer's Evaluate action only advances the stage to `evaluating`;
 per-submission evaluation jobs were enqueued when submissions were accepted.
 Release is a separate barrier: queued, running, or dead scoring jobs, unresolved
-`needs_review`/`in_review` submissions, and required open review items block
-publication. Dead-lettered jobs remain blockers until an operator recovers or
-resolves them. The release worker repeats the check while holding the stage row
-lock. Reviewer decisions and organizer test-result writes take that same lock,
-and deadline auto-submit rechecks the stage status after acquiring it, so no
+`needs_review`/`in_review` submissions, required open review items, and (for
+level stages) the participants the deadline auto-submit scanner still owes a
+submission all block publication. Dead-lettered jobs remain blockers until an
+operator requeues them through the step-up requeue endpoint. The release worker
+repeats the check while holding the stage row lock. Reviewer decisions and
+organizer test-result writes take that same lock, and deadline auto-submit
+rechecks the publication marker after acquiring the stage row, so no
 new score-affecting work can slip in after the release check. Release defaults
 and penalties are applied only during explicit publication, not during
 evaluation. The publication marker, feedback flags, and enqueue of the fresh

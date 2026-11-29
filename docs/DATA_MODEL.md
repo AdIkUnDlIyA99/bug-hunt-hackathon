@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-11-29 (migrations 0001 through 0010 included)
+Status: describes the implementation as of 2026-11-29 (migrations 0001 through 0011 included)
 
 # Data Model
 

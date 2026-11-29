@@ -756,8 +756,8 @@ def requeue_dead_job(job_id: str, request: Request, p: Principal = Depends(step_
             raise ApiError("VALIDATION_ERROR", details={"job_id": f"Job is {row['status']}, not dead."})
         s.execute(
             text(
-                "UPDATE app.jobs SET status='queued', attempts=0, run_after=now(), lease_until=NULL, updated_at=now() "
-                "WHERE id = CAST(:j AS uuid)"
+                "UPDATE app.jobs SET status='queued', attempts=0, run_after=now(), lease_until=NULL, "
+                "last_error=NULL, updated_at=now() WHERE id = CAST(:j AS uuid)"
             ),
             {"j": job_id},
         )
@@ -1967,6 +1967,16 @@ def live_ops(event_id: str, p: Principal = Depends(require_organizer)):
             ),
         ).scalar_one()
         dead = s.execute(text("SELECT count(*) FROM app.jobs WHERE status='dead'")).scalar_one()
+        dead_jobs = (
+            s.execute(
+                text(
+                    "SELECT id, kind, last_error, updated_at FROM app.jobs WHERE status='dead' "
+                    "ORDER BY updated_at DESC LIMIT 10"
+                )
+            )
+            .mappings()
+            .all()
+        )
         stages = (
             s.execute(
                 text(
@@ -1987,7 +1997,13 @@ def live_ops(event_id: str, p: Principal = Depends(require_organizer)):
             participants
         ),  # participants with accounts; live presence needs polling stats
         "submission_counts": {r[0]: int(r[1]) for r in counts},
-        "job_queue": {"oldest_queued_age_s": int(queue_age), "dead_letters": int(dead)},
+        "job_queue": {
+            "oldest_queued_age_s": int(queue_age),
+            "dead_letters": int(dead),
+            # The requeue endpoint needs a job id; surface the most recent
+            # dead jobs so an operator never needs a DB shell during an event.
+            "dead_letter_jobs": [dict(r) for r in dead_jobs],
+        },
         "review_backlog": int(rev_backlog),
         "stages": [dict(r) for r in stages],
         "health": probes,
@@ -2231,6 +2247,34 @@ def list_disputes(
     return {"disputes": [dict(r) for r in rows], "total": int(total), "limit": limit, "offset": offset}
 
 
+def _refresh_public_snapshot_if_published(s, stage_id: str) -> bool:
+    """Queue a public leaderboard refresh after a post-publication ledger change.
+
+    Dispute adjustments and manual corrections legitimately append ledger rows
+    after the publication marker; without a fresh public snapshot the closing
+    standings would silently diverge from the corrected ledger. Deduplicated
+    against an already queued or running public refresh.
+    """
+    published = s.execute(
+        text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid)"),
+        {"s": stage_id},
+    ).first()
+    if published is None or published[0] is None:
+        return False
+    pending = s.execute(
+        text(
+            "SELECT 1 FROM app.jobs WHERE kind = 'refresh_leaderboard' "
+            "AND payload ->> 'stage_id' = :s AND payload ->> 'visibility' = 'public' "
+            "AND status IN ('queued', 'running') LIMIT 1"
+        ),
+        {"s": stage_id},
+    ).first()
+    if pending is not None:
+        return False
+    enqueue(s, "refresh_leaderboard", {"stage_id": stage_id, "visibility": "public"})
+    return True
+
+
 @router.post("/admin/disputes/{dispute_id}/resolve")
 def resolve_dispute(dispute_id: str, body: dict, request: Request, p: Principal = Depends(require_organizer)):
     outcome = body.get("outcome")  # upheld | rejected
@@ -2268,6 +2312,7 @@ def resolve_dispute(dispute_id: str, body: dict, request: Request, p: Principal 
             ),
             {"o": outcome, "r": resolution, "u": p.id, "id": dispute_id},
         )
+        refresh_queued = False
         if outcome == "upheld" and adjust_points:
             # rescoring via ledger adjustment (DAT-05): reversal + new entry
             stage_id = str(d["stage_id"])
@@ -2292,6 +2337,7 @@ def resolve_dispute(dispute_id: str, body: dict, request: Request, p: Principal 
                 actor_id=p.id,
                 note=f"Dispute {dispute_id[:8]} upheld: {resolution[:200]}",
             )
+            refresh_queued = _refresh_public_snapshot_if_published(s, stage_id)
         audit_write(
             s,
             actor_id=p.id,
@@ -2300,9 +2346,9 @@ def resolve_dispute(dispute_id: str, body: dict, request: Request, p: Principal 
             entity_type="dispute",
             entity_id=dispute_id,
             request_id=request.state.request_id,
-            details={"outcome": outcome},
+            details={"outcome": outcome, **({"snapshot_refresh_queued": True} if refresh_queued else {})},
         )
-    return {"ok": True}
+    return {"ok": True, **({"snapshot_refresh_queued": True} if refresh_queued else {})}
 
 
 @router.post("/admin/adjustments")
@@ -2351,6 +2397,7 @@ def manual_adjustment(body: dict, request: Request, p: Principal = Depends(admin
             actor_id=p.id,
             note=reason,
         )
+        refresh_queued = _refresh_public_snapshot_if_published(s, stage_id)
         audit_write(
             s,
             actor_id=p.id,
@@ -2359,10 +2406,10 @@ def manual_adjustment(body: dict, request: Request, p: Principal = Depends(admin
             entity_type="team",
             entity_id=team_id,
             request_id=request.state.request_id,
-            details={"points": float(points), "reason": reason},
+            details={"points": float(points), "reason": reason, **({"snapshot_refresh_queued": True} if refresh_queued else {})},
             event_scope="scoring",
         )
-    return {"ok": True}
+    return {"ok": True, **({"snapshot_refresh_queued": True} if refresh_queued else {})}
 
 
 @router.get("/admin/system/health")
