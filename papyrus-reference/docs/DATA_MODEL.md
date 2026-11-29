@@ -22,11 +22,13 @@ chronological order.
 
 1. **Migration ordering.** Fresh databases are created from `db/schema.sql`
    and every migration in `db/migrate.js` is recorded without running.
-   Pre-v4 databases run pending migrations in order; `004` adds a nullable
-   `notes.updated_at` column with a pragma check and re-creates the bookmark
-   uniqueness index. It does not backfill existing rows. Schema changes
-   must land in `schema.sql` first and in the matching migration second;
-   the two are checked against each other when the notes column set changes.
+   Pre-v4 databases run pending migrations in order. Migration `001` rebuilds
+   `notes` from the current schema definition, which already carries a nullable
+   `updated_at`; `004` keeps a pragma-guarded ALTER as a fallback for databases
+   that still lack the column and re-creates the bookmark uniqueness index.
+   Neither backfills existing rows. Schema changes must land in `schema.sql`
+   first and in the matching migration second; a test compares key columns and
+   foreign-key actions between a fresh database and an upgraded one.
 2. **Outbox recipient invariant.** An outbox row always names exactly one
    recipient: the column is NOT NULL and the insert path validates before
    writing, so a row without a recipient is unrepresentable today. The

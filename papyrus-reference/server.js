@@ -34,11 +34,18 @@ function createApp() {
     next();
   });
   app.use(express.json({ limit: CONFIG.jsonBodyLimitBytes }));
-  // Versioned asset URLs bust caches only when package.json changes. Serve
-  // the HTML shells with the token replaced before the static handler sees
-  // them; /admin.html still comes straight from express.static.
+  // Versioned asset URLs bust caches when package.json changes. Serve the
+  // HTML shells with the token replaced before the static handler sees them.
   app.use((req, res, next) => {
-    const file = req.path === "/admin" ? "admin.html" : req.path === "/" || req.path === "/index.html" ? "index.html" : null;
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return next();
+    }
+    const file =
+      req.path === "/admin" || req.path === "/admin.html"
+        ? "admin.html"
+        : req.path === "/" || req.path === "/index.html"
+          ? "index.html"
+          : null;
     if (!file) {
       return next();
     }

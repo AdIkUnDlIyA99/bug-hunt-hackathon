@@ -76,7 +76,7 @@ the central error handler. Codes are stable strings
 never include driver messages or stack traces; those go to the server log
 only.
 
-Id parameters, whether in the path or the body, are parsed strictly: only a
-canonical positive integer written in decimal digits is accepted, with no
-sign, fraction or trailing text. Malformed ids answer 400 instead of being
-partially parsed.
+Id parameters are parsed strictly. Path ids and string body ids must be a
+canonical positive integer written in decimal digits, with no sign, fraction
+or trailing text; numeric JSON body ids must be safe integers. Malformed ids
+answer 400 instead of being partially parsed.

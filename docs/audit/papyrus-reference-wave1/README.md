@@ -54,7 +54,7 @@ Of 35 reported items, 26 were confirmed and fixed, 3 were partially confirmed wi
 | M27 | Medium | Confirmed, fixed: list, search and bookmark routes check status and router catches rejected renders |
 | M28 | Medium | Confirmed, fixed: submit buttons are disabled while a request is in flight |
 | M29 | Low | Refuted: the sink is latent but current browsers percent-encode the angle bracket in location.hash, so no vector executes |
-| M30 | Low | Confirmed, fixed: router uses a generation counter so stale renders cannot overwrite newer ones |
+| M30 | Low | Confirmed, fixed: router facade writes are generation-guarded so stale renders cannot overwrite newer route containers |
 | M31 | Low | Confirmed, fixed: short() truncates by code point and respects the maximum length |
 | M32 | Medium | Confirmed, fixed: smoke test no longer compares the second-granularity uptime field |
 | M33 | Medium | Confirmed, fixed: test helper resets the shared database before each test |
@@ -84,4 +84,6 @@ Run on Node v22.23.4 from `papyrus-reference/` after all changes:
 - `npm test`: 63 tests, 63 pass, 0 fail.
 - `npm run smoke`: 1 test, 1 pass, 0 fail.
 
-Additional probes executed during adjudication, fixes and review covered legacy database upgrade and crash recovery, same-millisecond edit timestamps, digest rollback, configuration parsing, pagination pages, malformed cookies, sort prototype keys, strict id parsing, the admin escape path, and server shutdown. No capacity, performance or security claim is made beyond these observations.
+Additional probes executed during adjudication, fixes and review covered legacy database upgrade and crash recovery, same-millisecond edit timestamps, digest rollback, configuration parsing, pagination pages, malformed cookies, sort prototype keys, strict id parsing, the admin escape path, and server shutdown.
+
+The challenge build was run in an isolated copy of the repository. Patch application, leakage lint, anchor resolution and the hidden-test red/green gate completed successfully. Its final `test:all` reporter-parsing gate did not pass in this environment; the same gate fails on untouched `origin/main`, so it is recorded as an environment limitation and not as evidence about this branch. No capacity, performance or security claim is made beyond these observations.
