@@ -185,6 +185,26 @@ def test_computed_diff_submission_from_draft(client):
     assert target["path"] == "http/routes/notes.js"
 
 
+def test_l3_workspace_brief_is_gate_delivered_only(client):
+    """The Level 3 brief (repair set, agent rules, handoff draft) rides the
+    gate-checked workspace entry and never the ungated explain read."""
+    pc = _team_at_level3(client)
+    ws = enter_workspace(pc, 3)
+    assert ws.status_code == 200, ws.text
+    brief = ws.json().get("workspace_brief_md") or ""
+    assert "## Repair set R" in brief, "the workspace entry carries the brief"
+    assert "Fix the following tickets" in brief
+
+    content = pc.get("/v1/levels/3/content")
+    assert content.status_code == 200, content.text
+    assert "Repair set R" not in (content.json().get("explain_markdown") or ""), (
+        "the ungated explain read must not carry the brief"
+    )
+    early = pc.get("/v1/levels/1/content")
+    assert early.status_code == 200, early.text
+    assert "Repair set R" not in (early.json().get("explain_markdown") or "")
+
+
 def test_l3_without_artifact_is_rejected(client):
     pc = _team_at_level3(client)
     r = pc.post("/v1/levels/3/submit", json={}, headers={"Idempotency-Key": f"l3none-{uuid.uuid4()}"})

@@ -389,6 +389,10 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         "editable": level_no >= 3,
         "repo_option": {"option_key": choice["option_key"], "title": choice["title"]},
         "challenge_id": challenge_id,
+        # Level 3-only workspace materials (repair set, agent rules, handoff
+        # draft). Delivered here, behind the gate this endpoint just enforced;
+        # never through the explain read, which is ungated by design.
+        "workspace_brief_md": cfg.get("workspace_brief_md") if level_no >= 3 else None,
         "files": [dict(f) for f in files],
         "draft": {
             "payload": draft["payload"],

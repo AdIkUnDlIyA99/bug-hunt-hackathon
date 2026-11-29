@@ -4,8 +4,10 @@
 
 - kind `level_report` (Levels 1-2): every flag inside the payload is matched
   deterministically against the frozen ground truth for the team's challenge
-  version. Single-location flags use the v1 `decide()` engine; Level 2 flags
-  with several ordered locations use `decide_multi()`. Award claims keep the
+  version, scoped to the submission's level. Level 1 flags use the v1
+  `decide()` engine; Level 2 always uses `decide_multi()`, whose
+  location_coverage gate keeps a single-location (symptom-only) report from
+  auto-accepting a chain award. Award claims keep the
   exactly-once guarantee: UNIQUE (stage, team, award_unit) means one award per
   team per bug, so a teammate's matching report cannot double-award.
 - kind `level_artifact` (Levels 3-4): functional correctness is decided by

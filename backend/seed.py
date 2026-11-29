@@ -167,18 +167,23 @@ def _load_manifest_bugs() -> list[dict]:
 def _level3_workspace_brief() -> str:
     """The repair set, agent rules, prompt template and handoff draft are
     Level 3-only material. The repo file routes gate by level number, so they
-    must not ship inside the participant tree; the builder publishes them as
-    organizer/l3-workspace-brief.md and this brief embeds them here, where the
-    levels API serves them only for level 3."""
+    must not ship inside the participant tree and the explain read is
+    intentionally ungated; the builder publishes them as
+    organizer/l3-workspace-brief.md and seed stashes the brief in the Level 3
+    stage config, which only the gate-checked workspace entry returns."""
     brief = ORGANIZER_DIR / "l3-workspace-brief.md"
     if not brief.exists():
-        return ""
-    return "\n\n---\n\n" + brief.read_text(encoding="utf-8")
+        raise SystemExit(
+            "organizer/l3-workspace-brief.md is missing; run python scripts/build_papyrus_challenge.py first"
+        )
+    return brief.read_text(encoding="utf-8")
 
 
 def _load_sidequest_flags() -> list[dict]:
-    """Side quest flags arrive HMAC-hashed only; plaintext stays in the
-    organizer answer key (restricted storage)."""
+    """Side quest codes live in plaintext in organizer-restricted storage;
+    seed derives the runtime HMAC so verification matches whatever
+    JWT_SECRET the deployment runs under. organizer/sidequest-flags.json
+    keeps baked hashes plus a secret fingerprint for ops verification."""
     path = ORGANIZER_DIR / "sidequest-flags.json"
     if not path.exists():
         raise SystemExit(
@@ -419,10 +424,11 @@ LEVEL_EXPLAIN_MD = {
         "visible failure is not enough."
     ),
     3: (
-        "Fix the ten repair tickets in your editable workspace. You may use a coding agent "
-        "under the rules in the workspace brief below. Verify every change against the "
-        "documented behaviour before you submit. The side quest pack is optional, is not part "
-        "of this repository, and awards capped bonus points through the flag-code endpoint." + _level3_workspace_brief()
+        "Fix the ten repair tickets in your editable workspace. The workspace brief (repair "
+        "set, agent rules, prompt template, handoff draft) is delivered when your team enters "
+        "the Level 3 workspace. Verify every change against the documented behaviour before "
+        "you submit. The side quest pack is optional, is not part of this repository, and "
+        "awards capped bonus points through the flag-code endpoint."
     ),
     4: (
         "Your Level 3 repairs are frozen. Add a regression test for each repaired ticket under "
@@ -739,6 +745,9 @@ def main(reset: bool) -> None:
             cfg = {
                 "explain_title": LEVEL_NAMES[n],
                 "explain_md": LEVEL_EXPLAIN_MD[n],
+                # Level 3-only workspace materials, returned only by the
+                # gate-checked workspace entry (never by the explain read).
+                "workspace_brief_md": _level3_workspace_brief() if n == 3 else None,
                 "max_span": 25,
                 "max_flags_per_level": 12,
                 # Stage ceilings come from the generated manifest: levels 1 and 2

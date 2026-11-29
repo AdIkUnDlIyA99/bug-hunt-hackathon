@@ -600,7 +600,7 @@ def write_flag_manifest(flags: list[dict]) -> None:
         json.dumps(
             {
                 "version": 1,
-                "note": "HMAC hashes only; plaintext lives in answer-key.md. secret_fingerprint pins the hashes to the build-time JWT_SECRET (sha256, first 16 hex) so a deployment secret change fails the seed loudly instead of silently rejecting every side quest code.",
+                "note": "Ops verification only: baked HMAC hashes under the build-time JWT_SECRET plus its sha256 fingerprint (first 16 hex). Seeding derives fresh HMACs at runtime from organizer/sidequest-plaintext.json, so deployment secret rotation needs no rebuild.",
                 "secret_fingerprint": hashlib.sha256(
                     os.environ.get("JWT_SECRET", "dev-only-insecure-secret-replace-me").encode()
                 ).hexdigest()[:16],
