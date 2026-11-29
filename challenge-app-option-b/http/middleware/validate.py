@@ -77,12 +77,22 @@ def _js_nullish_string(value: object) -> str:
     return "" if value is None else _js_string(value)
 
 
+def _js_length(value: str) -> int:
+    """Mirror JavaScript ``String.length`` in UTF-16 code units.
+
+    ``surrogatepass`` keeps lone surrogates (possible after JSON decoding) as
+    one code unit each, the same as a JavaScript string.
+    """
+    return len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
 def require_string(value: object, field: str, min: int = 1, max: int = 200) -> str:
     """Trim a string field and enforce inclusive length bounds."""
     raw = _js_nullish_string(value).strip()
-    if len(raw) < min:
+    length = _js_length(raw)
+    if length < min:
         raise http_error(400, "field_invalid", f"{field} must be at least {min} characters.")
-    if len(raw) > max:
+    if length > max:
         raise http_error(400, "field_invalid", f"{field} is capped at {max} characters.")
     return raw
 
@@ -96,11 +106,13 @@ def require_email(value: object) -> str:
 
 
 def require_int(value: object, field: str, code: str = "field_invalid") -> int:
-    """Accept a positive safe integer or a canonical positive decimal string."""
+    """Accept a positive safe integer (or integral JSON float) or a canonical string."""
     is_number = isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_SAFE_INTEGER
+    # JSON has one number type: 2 and 2.0 both reach JS requireInt as number 2.
+    is_integral_float = isinstance(value, float) and value.is_integer() and 0 < value <= MAX_SAFE_INTEGER
     is_canonical_string = (
         isinstance(value, str) and _CANONICAL_INT_RE.match(value) is not None and int(value) <= MAX_SAFE_INTEGER
     )
-    if not is_number and not is_canonical_string:
+    if not is_number and not is_integral_float and not is_canonical_string:
         raise http_error(400, code, f"{field} must be a positive integer.")
     return int(value)

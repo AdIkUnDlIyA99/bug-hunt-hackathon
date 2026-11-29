@@ -11,7 +11,7 @@ import sys
 import threading
 from typing import Any
 
-from db.client import open_db
+from db.client import close_worker_db, open_worker_db
 from db.queries import notes as note_queries
 from db.queries import outbox as outbox_queries
 
@@ -102,22 +102,25 @@ _active_worker: DigestWorker | None = None
 
 
 def start_worker(interval_seconds: float) -> DigestWorker:
-    """Open the shared DB once and start a daemon digest timer.
+    """Open a dedicated DB connection once and start a daemon digest timer.
 
+    The worker's connection is separate from the shared one used by request
+    handlers, so a worker transaction can never absorb a request write.
     Repeated calls reuse the live worker instead of creating a second timer.
     """
     global _active_worker
     if _active_worker is not None and _active_worker.is_running:
         return _active_worker
-    worker = DigestWorker(open_db(), interval_seconds).start()
+    worker = DigestWorker(open_worker_db(), interval_seconds).start()
     _active_worker = worker
     return worker
 
 
 def stop_worker() -> None:
-    """Stop the most recently started worker, for application shutdown."""
+    """Stop the worker, close its connection, for application shutdown."""
     global _active_worker
     worker = _active_worker
     if worker is not None:
         worker.stop()
+        close_worker_db(worker.db)
         _active_worker = None

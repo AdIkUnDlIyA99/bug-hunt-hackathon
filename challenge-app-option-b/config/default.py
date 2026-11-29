@@ -17,7 +17,8 @@ digest_interval_seconds = 300
 # Default page size for list endpoints, in rows.
 page_limit = 25
 
-# Listener defaults. MARINA_PORT overrides the port.
+# Legacy config-shape values, unused: the nginx deployment binds uvicorn to
+# the fixed target 127.0.0.1:8081 rather than reading these or their env vars.
 port = 4173
 host = "127.0.0.1"
 

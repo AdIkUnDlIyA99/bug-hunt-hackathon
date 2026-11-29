@@ -20,6 +20,7 @@ from db.client import open_db
 from db.seeds.campus import seed_if_empty
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from workers.digest import start_worker, stop_worker
 
@@ -60,23 +61,35 @@ class RequestContextMiddleware:
         request_id = str(uuid.uuid4())
         scope.setdefault("state", {})["request_id"] = request_id
 
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            chunk = message.get("body", b"")
-            total += len(chunk)
-            if total > config.json_body_limit_bytes:
-                response = error_response(413, "body_too_large", "Request body is too large.", request_id)
-                await response(scope, receive, send)
-                return
-            chunks.append(chunk)
-            if not message.get("more_body", False):
+        # express.json only parses application/json. Other media types leave
+        # the body untouched, so replay an empty body and let Body defaults
+        # supply {}. The byte limit applies only to JSON requests.
+        media_type = ""
+        for name, value in scope.get("headers", []):
+            if name.lower() == b"content-type":
+                media_type = value.decode("latin-1").split(";", 1)[0].strip().lower()
                 break
+        is_json = media_type == "application/json"
 
-        body = b"".join(chunks)
+        body = b""
+        if is_json:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return
+                chunk = message.get("body", b"")
+                total += len(chunk)
+                if total > config.json_body_limit_bytes:
+                    response = error_response(413, "body_too_large", "Request body is too large.", request_id)
+                    await response(scope, receive, send)
+                    return
+                chunks.append(chunk)
+                if not message.get("more_body", False):
+                    break
+            body = b"".join(chunks)
+
         delivered = False
 
         async def replay() -> dict[str, Any]:
@@ -121,15 +134,31 @@ def create_app() -> FastAPI:
 
     register_error_handlers(app)
 
-    app.include_router(auth.router)
-    app.include_router(notes.router)
-    app.include_router(search.router)
-    app.include_router(comments.router)
-    app.include_router(tags.router)
-    app.include_router(bookmarks.router)
-    app.include_router(profile.router)
-    app.include_router(admin.router)
-    app.include_router(health.router)
+    routers = (
+        auth.router,
+        notes.router,
+        search.router,
+        comments.router,
+        tags.router,
+        bookmarks.router,
+        profile.router,
+        admin.router,
+        health.router,
+    )
+    for router in routers:
+        app.include_router(router)
+
+    # Express routes GET and HEAD identically. FastAPI's APIRoutes do not add
+    # HEAD automatically, so mirror GET onto HEAD for every declared route.
+    # Included routers keep their own route objects, so cover both the app and
+    # the routers. The catch-all is declared below and has no GET, so it is
+    # left untouched.
+    route_sets = [app.routes]
+    route_sets.extend(router.routes for router in routers)
+    for routes in route_sets:
+        for route in routes:
+            if isinstance(route, APIRoute) and "GET" in route.methods:
+                route.methods.add("HEAD")
 
     # A path with the wrong HTTP method is still an unmatched path in Option
     # A. StaticFiles would answer 405, so catch those methods here and keep
@@ -149,6 +178,9 @@ def create_app() -> FastAPI:
     return app
 
 
+app = create_app()
+
+
 if __name__ == "__main__":
     # nginx proxies /api to this fixed loopback target (owner decision Q8).
-    uvicorn.run(create_app(), host="127.0.0.1", port=8081, log_level="info")
+    uvicorn.run(app, host="127.0.0.1", port=8081, log_level="info")

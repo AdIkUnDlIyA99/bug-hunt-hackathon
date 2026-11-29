@@ -15,7 +15,10 @@ SORT_COLUMNS = {
     "created_at": "n.created_at",
 }
 
-_PARSE_INT_RE = re.compile(r"\s*([+-]?\d+)")
+# ECMAScript WhiteSpace + <USP> (Zs category), including U+FEFF. Python's
+# ``\s`` also covers characters JS does not trim, such as U+0085 and U+001C.
+_JS_WHITESPACE = r"[ \t\v\f\r\n\u00a0\ufeff\u1680\u2000-\u200a\u202f\u205f\u3000]"
+_PARSE_INT_RE = re.compile(rf"{_JS_WHITESPACE}*([+-]?[0-9]+)")
 
 
 def parse_int(value: object) -> int | None:

@@ -18,6 +18,12 @@ uvicorn main:app --port 8081
 # open http://localhost
 ```
 
+For the nginx deployment, install `nginx.conf` as your nginx site config and
+copy `challenge-app-option-b/public/` into the nginx root
+(`/usr/share/nginx/html`). The four HTML shells are stamped by FastAPI through
+the proxy, so nginx forwards those paths to the app instead of serving the
+raw files.
+
 `main.py` also runs directly with `python main.py`, which starts the same
 uvicorn server on port 8081. Data is stored in `data/marina.sqlite`, created
 and seeded on first start. Set `MARINA_DB` to point the app at a different
