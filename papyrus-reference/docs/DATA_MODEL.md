@@ -22,15 +22,15 @@ chronological order.
 
 1. **Migration ordering.** Fresh databases are created from `db/schema.sql`
    and every migration in `db/migrate.js` is recorded without running.
-   Pre-v4 databases run pending migrations in order; `004` backfills
-   `notes.updated_at` with a pragma check and re-creates the bookmark
-   uniqueness index. Schema changes must land in `schema.sql` first and in
-   the matching migration second; the two are checked against each other
-   when the notes column set changes.
+   Pre-v4 databases run pending migrations in order; `004` adds a nullable
+   `notes.updated_at` column with a pragma check and re-creates the bookmark
+   uniqueness index. It does not backfill existing rows. Schema changes
+   must land in `schema.sql` first and in the matching migration second;
+   the two are checked against each other when the notes column set changes.
 2. **Outbox recipient invariant.** An outbox row always names exactly one
    recipient: the column is NOT NULL and the insert path validates before
-   writing. The digest worker treats a missing recipient as a defect and
-   skips the row loudly rather than silently dropping it.
+   writing, so a row without a recipient is unrepresentable today. The
+   digest worker groups pending rows by their recipient and note.
 3. **Bookmark uniqueness.** Duplicate adds coalesce through the unique
    index; service code never counts on read-then-insert races.
 4. **updated_at ownership.** The `notes_touch_updated_at` trigger stamps

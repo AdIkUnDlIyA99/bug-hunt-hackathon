@@ -24,8 +24,19 @@ test("cold and warm starts answer identically", async () => {
     assert.ok(user.id > 3, "seeded users come first");
 
     // Warm start: the same app process, data already on disk in memory.
+    // uptime_s has a one-second granularity and may cross a boundary, so
+    // compare only the stable health fields and check uptime_s separately.
     const warmHealth = await app.call("GET", "/api/health");
-    assert.deepEqual(warmHealth.body, coldHealth.body);
+    assert.equal(warmHealth.status, 200);
+    for (const field of ["ok", "version", "db"]) {
+      assert.equal(warmHealth.body[field], coldHealth.body[field], `${field} is stable across a warm start`);
+    }
+    for (const body of [coldHealth.body, warmHealth.body]) {
+      assert.ok(
+        Number.isInteger(body.uptime_s) && body.uptime_s >= 0,
+        "uptime_s is a non-negative integer"
+      );
+    }
     const warmNotes = await app.call("GET", "/api/notes");
     assert.equal(warmNotes.body.notes.length, 12);
     const warmLogin = await app.call("POST", "/api/auth/login", {

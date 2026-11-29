@@ -1,11 +1,12 @@
 "use strict";
 
 // Sort whitelist. Keys are the public ?sort= values; values are SQL columns.
-const SORT_COLUMNS = {
-  title: "n.title",
+// A null prototype keeps inherited keys like __proto__ out of the whitelist.
+const SORT_COLUMNS = Object.assign(Object.create(null), {
+  title: "n.title COLLATE NOCASE",
   subject: "n.subject",
   created_at: "n.created_at",
-};
+});
 
 // Unknown sort keys fall back to newest-first, so caller input can never
 // reach the ORDER BY clause verbatim.

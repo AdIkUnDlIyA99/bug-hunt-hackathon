@@ -45,3 +45,24 @@ test("tag notes endpoint returns that tag's notes", async () => {
     await app.close();
   }
 });
+
+test("attaching an unknown note answers 404 note_not_found", async () => {
+  const app = await startApp();
+  try {
+    const { cookie } = await registerUser(app);
+    const res = await app.call("POST", "/api/tags/3/notes", {
+      cookie,
+      body: { note_id: 99999 },
+    });
+    assert.equal(res.status, 404);
+    assert.equal(res.body.error, "note_not_found");
+    const malformed = await app.call("POST", "/api/tags/3/notes", {
+      cookie,
+      body: { note_id: "2abc" },
+    });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.body.error, "field_invalid");
+  } finally {
+    await app.close();
+  }
+});

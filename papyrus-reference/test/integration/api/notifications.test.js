@@ -60,3 +60,42 @@ test("runOnce leaves no valid row behind", async () => {
     await app.close();
   }
 });
+
+test("a failure before COMMIT leaves no digests and no processed marks", async () => {
+  const app = await freshApp();
+  try {
+    const db = openDb();
+    const outboxQueries = require("../../../db/queries/outbox");
+    const { runOnce } = require("../../../workers/digest");
+    const beforeDigests = db.prepare("SELECT count(*) AS n FROM digests").get().n;
+    const beforePending = db.prepare("SELECT id, processed_at FROM outbox WHERE processed_at IS NULL ORDER BY id").all();
+    assert.equal(beforePending.length, 3, "three seeded rows are pending");
+
+    const originalMarkProcessed = outboxQueries.markProcessed;
+    outboxQueries.markProcessed = () => {
+      throw new Error("simulated failure before COMMIT");
+    };
+    try {
+      assert.throws(() => runOnce(db), /simulated failure before COMMIT/);
+    } finally {
+      outboxQueries.markProcessed = originalMarkProcessed;
+    }
+
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM digests").get().n,
+      beforeDigests,
+      "the rollback leaves no digest rows behind"
+    );
+    assert.deepEqual(
+      db.prepare("SELECT id, processed_at FROM outbox WHERE processed_at IS NULL ORDER BY id").all(),
+      beforePending,
+      "processed_at is unchanged after the rollback"
+    );
+
+    const summary = runOnce(db);
+    assert.equal(summary.processed, 3, "the next run still sees the same pending rows");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM digests").get().n, beforeDigests + 3);
+  } finally {
+    await app.close();
+  }
+});

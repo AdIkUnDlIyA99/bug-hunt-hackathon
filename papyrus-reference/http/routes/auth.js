@@ -16,7 +16,7 @@ router.post("/register", rateLimit, (req, res, next) => {
     const db = openDb();
     const existing = usersQueries.findByEmail(db, String(req.body.email || "").trim().toLowerCase());
     if (existing) {
-      return res.status(409).json({ error: "email_taken", detail: "That email is already registered." });
+      return res.status(409).json({ error: "email_taken", detail: "That email is already registered.", request_id: req.id });
     }
     const user = authService.register(db, req.body);
     issueSession(res, user.id);

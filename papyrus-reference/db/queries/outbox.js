@@ -29,8 +29,4 @@ function markProcessed(db, ids) {
   }
 }
 
-function rowsForRecipient(db, userId) {
-  return db.prepare("SELECT * FROM outbox WHERE recipient_id = ? ORDER BY created_at DESC LIMIT 50").all(userId);
-}
-
-module.exports = { insertOutbox, pendingRows, markProcessed, rowsForRecipient };
+module.exports = { insertOutbox, pendingRows, markProcessed };

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startApp } = require("../../helpers/http");
+const { startApp, registerUser } = require("../../helpers/http");
 
 test("keyword search matches titles and bodies", async () => {
   const app = await startApp();
@@ -62,6 +62,32 @@ test("search respects the subject filter", async () => {
     assert.equal(res.body.results.length, 1);
     assert.equal(res.body.results[0].subject, "databases");
     assert.match(res.body.results[0].title, /Normal forms/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("search matches LIKE metacharacters literally through the API", async () => {
+  const app = await startApp();
+  try {
+    const { cookie } = await registerUser(app);
+    const literal = await app.call("POST", "/api/notes", {
+      cookie,
+      body: { title: "Alpha_100% lab", body: "body", subject: "systems" },
+    });
+    const wildcard = await app.call("POST", "/api/notes", {
+      cookie,
+      body: { title: "AlphaX100Y lab", body: "body", subject: "systems" },
+    });
+    assert.equal(literal.status, 201);
+    assert.equal(wildcard.status, 201);
+    const res = await app.call("GET", `/api/search?q=${encodeURIComponent("Alpha_100%")}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.body.results.map((n) => n.id),
+      [literal.body.note.id],
+      "underscore and percent are matched literally, not as wildcards"
+    );
   } finally {
     await app.close();
   }

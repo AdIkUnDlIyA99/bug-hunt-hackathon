@@ -60,7 +60,7 @@ matching titles and bodies case-insensitively by substring.
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
 | GET | /api/profile | session | `{profile, digest}`; stats are scoped to the caller. |
-| GET | /api/admin/overview | admin | `{overview}` with counts, notices and the digest worker's "new comments" section. 401 without a session, 403 without the admin flag. |
+| GET | /api/admin/overview | admin | `{overview}` with counts, notices and the digest worker's "new comments" section. Answers 403 for anyone who is not an admin, including anonymous callers. |
 | GET | /api/admin/queue | admin | Open moderation queue items. |
 
 ## Health
@@ -69,6 +69,14 @@ GET `/api/health` answers `{ok: true, uptime_s, version, db: "ok"}`.
 
 ## Errors
 
-Errors are JSON: `{error, detail, request_id}`. Codes are stable strings
-(`email_taken`, `note_id_invalid`, ...). 5xx bodies never include driver
-messages or stack traces; those go to the server log only.
+Errors are JSON: `{error, detail, request_id}`. `request_id` is a UUID
+generated fresh for each request and echoed by both hand-built responses and
+the central error handler. Codes are stable strings
+(`email_taken`, `note_id_invalid`, ...). 5xx bodies use `internal_error` and
+never include driver messages or stack traces; those go to the server log
+only.
+
+Id parameters, whether in the path or the body, are parsed strictly: only a
+canonical positive integer written in decimal digits is accepted, with no
+sign, fraction or trailing text. Malformed ids answer 400 instead of being
+partially parsed.

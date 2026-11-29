@@ -16,6 +16,9 @@ const DEFAULTS = {
   // Listener defaults. PAPYRUS_PORT overrides the port.
   port: 4173,
   host: "127.0.0.1",
+
+  // SQLite database file. PAPYRUS_DB overrides this path; ":memory:" is supported.
+  databaseFile: "data/papyrus.sqlite",
 };
 
 module.exports = DEFAULTS;

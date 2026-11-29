@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { startApp, registerUser, cookieMaxAge } = require("../../helpers/http");
+const { openDb } = require("../../helpers/db");
 
 test("register sets a week-long session cookie", async () => {
   const app = await startApp();
@@ -77,6 +78,23 @@ test("login, me and logout round-trip", async () => {
     assert.equal(out.status, 204);
     const after = await app.call("GET", "/api/auth/me", { cookie });
     assert.equal(after.status, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test("an expired session is rejected on the next request", async () => {
+  const app = await startApp();
+  try {
+    const { cookie, user } = await registerUser(app);
+    const live = await app.call("GET", "/api/auth/me", { cookie });
+    assert.equal(live.status, 200);
+
+    const past = new Date(Date.now() - 1000).toISOString();
+    openDb().prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(past, user.id);
+    const expired = await app.call("GET", "/api/auth/me", { cookie });
+    assert.equal(expired.status, 401);
+    assert.equal(expired.body.error, "unauthorized");
   } finally {
     await app.close();
   }
