@@ -60,14 +60,24 @@ def main() -> int:
     # --- 1. organizer: stage lifecycle ---------------------------------------
     org_token = login(c, "organizer@example.com", STAFF_PW)
     oc = httpx.Client(timeout=15, headers={"Authorization": f"Bearer {org_token}"})
+    # REM-003/005: lifecycle routes are step-up gated and require an audited reason.
+    r = oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
+    r.raise_for_status()
     events = oc.get(f"{BASE}/v1/admin/events").json()["events"]
     event_id = events[0]["id"]
     # event lifecycle: configured -> ready (readiness gate) -> live
-    r = oc.post(f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "ready"})
+    r = oc.post(
+        f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "e2e rehearsal: event to ready"}
+    )
     check("event configured -> ready", r.status_code == 200, r.text[:200])
     for item in oc.get(f"{BASE}/v1/admin/events/{event_id}/readiness").json()["items"]:
-        oc.post(f"{BASE}/v1/admin/events/{event_id}/readiness/{item['key']}", json={"state": "checked"})
-    r = oc.post(f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "live"})
+        oc.post(
+            f"{BASE}/v1/admin/events/{event_id}/readiness/{item['key']}",
+            json={"state": "checked", "reason": "e2e rehearsal: readiness checked"},
+        )
+    r = oc.post(
+        f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "e2e rehearsal: event live"}
+    )
     check("readiness gate blocks/permits live transition", r.status_code == 200, r.text[:200])
     # stage id from a staff state read (staff see configured+ stages too)
     stages = oc.get(f"{BASE}/v1/admin/events/{event_id}/live").json()["stages"]
@@ -196,7 +206,7 @@ def main() -> int:
     queue = []
     review_items = []
     while time.time() < deadline:
-        queue = rc.get(f"{BASE}/v1/review/queue").json()["queue"]
+        queue = rc.get(f"{BASE}/v1/review/queue").json()["items"]
         review_items = [q for q in queue if q["submission_id"] in expected_review_submissions]
         if any(q["submission_id"] == receipt1["submission_id"] for q in review_items):
             break
@@ -249,8 +259,15 @@ def main() -> int:
     flag_wrong = {"kind": "ctf_flag", "flag_code": "FLAG{not_a_flag}", "title": "flag attempt"}
     r = pc.post(f"{BASE}/v1/submissions", json=flag_wrong, headers={"Idempotency-Key": str(uuid.uuid4())})
     check("wrong flag accepted as submission", r.status_code == 202, r.text[:150])
+    # REM-058: CTF flag submissions share the per-file report cooldown, so the
+    # correct flag retries until the cooldown window passes (bounded wait).
     flag_ok = {"kind": "ctf_flag", "flag_code": "FLAG{client_gates_1e_0nly_9f2a}", "title": "admin gate bypass flag"}
-    r = pc.post(f"{BASE}/v1/submissions", json=flag_ok, headers={"Idempotency-Key": str(uuid.uuid4())})
+    deadline = time.time() + 45
+    while True:
+        r = pc.post(f"{BASE}/v1/submissions", json=flag_ok, headers={"Idempotency-Key": str(uuid.uuid4())})
+        if r.status_code == 202 or time.time() > deadline:
+            break
+        time.sleep(5)
     check("correct flag submitted", r.status_code == 202, r.text[:150])
     flag_receipt = r.json()
     drain_jobs(c, 4.0)
@@ -263,6 +280,19 @@ def main() -> int:
     )
 
     # --- 9. release results ------------------------------------------------------
+    # REM-006: the release readiness gate blocks while review items are open,
+    # so clear the remaining queue first (accept the residual work).
+    for _ in range(10):
+        items = rc.get(f"{BASE}/v1/review/queue").json()["items"]
+        if not items:
+            break
+        for item in items:
+            rc.post(f"{BASE}/v1/review/items/{item['review_item_id']}/claim").raise_for_status()
+            rc.post(
+                f"{BASE}/v1/review/items/{item['review_item_id']}/decision",
+                json={"decision": "accept_full", "rubric": {"accuracy": 1, "specificity": 1}},
+            ).raise_for_status()
+        drain_jobs(c, 2.0)
     r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/control", json={"action": "end", "reason": "e2e rehearsal end"})
     check("stage ended", r.status_code == 200, r.text[:150])
     r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/release", json={"action": "evaluate", "reason": "e2e"})

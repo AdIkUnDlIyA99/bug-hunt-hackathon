@@ -341,8 +341,9 @@ def test_results_are_hidden_before_feedback_release(client):
     participant = participant_client(client, "p1.team1@example.com")
 
     response = participant.get(f"/v1/results/{stage['id']}")
-    assert response.status_code == 200
-    assert response.json() == {"released": False, "message": "Results are not released yet."}
+    # REM-009: pre-release results are hard-gated, not a soft 200 flag
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "RELEASE_BLOCKED"
     assert "PRIVATE-VERDICT-SENTINEL" not in response.text
     assert "987.65" not in response.text
 
@@ -432,7 +433,7 @@ def test_results_aggregate_only_the_callers_team_and_stage_without_penalties(cli
     response = participant.get(f"/v1/results/{stage['id']}")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"released", "total", "by_component", "penalties", "entries"}
+    assert set(body) == {"released", "total", "by_component", "penalties", "bonuses", "rank", "entries"}
     assert body["released"] is True
     assert body["total"] == 115.0
     assert body["penalties"] == 0.0
@@ -509,7 +510,7 @@ def test_results_count_each_penalty_exactly_once(client):
     body = response.json()
     assert body["total"] == 40.0
     assert body["penalties"] == -20.0
-    assert body["by_component"] == {"ctf_bonus": 60.0, "penalty": -20.0}
+    assert body["by_component"] == {"ctf_bonus": 60.0}
     assert sum(entry["points"] for entry in body["entries"]) == body["total"]
 
 
@@ -542,10 +543,13 @@ def test_results_use_ledger_rows_not_submission_point_metadata(client, email):
     participant = participant_client(client, email)
     response = participant.get(f"/v1/results/{stage['id']}")
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert {k: v for k, v in body.items() if k != "rank"} == {
         "released": True,
         "total": 0.0,
         "by_component": {},
         "penalties": 0.0,
+        "bonuses": 0.0,
         "entries": [],
     }
+    assert isinstance(body["rank"], int) and body["rank"] >= 1
