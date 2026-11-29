@@ -194,8 +194,8 @@ All in `frontend/src/ui/components.tsx`, `frontend/src/components/`, and
 
 ## 5. Participant console (/app, role participant)
 
-Console shell navigation: Lobby, Workspace, Submissions, Results,
-Leaderboard. The role chip shows the signed-in email via title and the Sign
+Console shell navigation: Dashboard, Submissions, Results, Leaderboard,
+Account. The role chip shows the signed-in email via title and the Sign
 out button revokes the session server side and locally.
 
 ### 5.1 Lobby (/app)
@@ -328,14 +328,22 @@ report desk (EX-R).
   round panel when the mode hides it; "No results published yet" when no
   snapshot exists.
 
-### 5.7 Account surface (shell level)
+### 5.7 Account (/app/account)
 
-There is no dedicated account page in v1. Account data lives in three places:
-the console shell role chip and sign-out, the lobby team and rules panels, and
-the API endpoints `GET /v1/me`, `GET /v1/me/sessions`, `DELETE
-/v1/me/sessions/{id}`, and `POST /v1/me/acceptances`. Password reset is
-admin-only (`POST /v1/admin/users/{user_id}/password-reset`, fresh step-up
-required); there is no self-service reset route.
+- Data: identity from `GET /v1/me` (name, email, role, team, rules acceptance
+  with version), device sessions from `GET /v1/me/sessions`.
+- Behavior: profile panel (EX-01) with the account facts; devices panel
+  (EX-02) that lists every signed-in browser as its own session (last seen,
+  device, signed-in date) with a confirm-guarded Revoke action per row
+  calling `DELETE /v1/me/sessions/{id}`, which ends that session
+  immediately. There is no single global sign-out; devices are revoked or
+  signed out one at a time.
+- States: loading shells for profile and sessions; error banner with retry on
+  the sessions query; danger banner when a revocation fails; "No active
+  sessions" empty state.
+- Still admin-only: password change and reset (`POST
+  /v1/admin/users/{user_id}/password-reset`, fresh step-up required); there
+  is no self-service route.
 
 ## 6. Reviewer console (/review, role reviewer)
 
@@ -478,8 +486,9 @@ the generic `AUTH_INVALID_CREDENTIALS`.
   are no invite or reset tokens to deliver. Administrators hand an initial or
   reset password to the account holder in person or through an
   organization-approved authenticated one-to-one channel.
-- A dedicated account settings page, including the sessions management UI
-  (the endpoints exist without a screen).
+- Self-service password management. The account page (`/app/account`) covers
+  profile facts and device sessions (with per-session revoke), but password
+  change and reset remain admin-only; there is no self-service route.
 - Self-service team join by code. Teams and membership are organizer managed;
   join codes are displayed in the lobby for identification at the desk.
 - Live presence indicators and sockets. Presence is an estimate from team
