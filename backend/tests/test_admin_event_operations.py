@@ -84,7 +84,7 @@ def _canonical_json(value: dict) -> str:
 
 
 def test_event_creation_and_listing_persist_caps_and_default_config(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     request_id = f"event-create-{uuid.uuid4().hex[:8]}"
     response = organizer.post(
         "/v1/admin/events",
@@ -134,6 +134,7 @@ def test_event_creation_and_listing_persist_caps_and_default_config(client):
     assert stored["config"]["features"] == {
         "runner_enabled": settings.runner_enabled,
         "ai_assessment_enabled": settings.ai_assessment_enabled,
+        "max_team_members": settings.max_team_members,
     }
     assert stored["config"]["scoring"]["weights"] == {
         "functional_test": 0.5,
@@ -148,7 +149,7 @@ def test_event_creation_and_listing_persist_caps_and_default_config(client):
 
 
 def test_config_revisions_hash_freeze_and_reject_invalid_weights_atomically(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     event_id = _create_event(organizer)
     draft_config = {
         "scoring": {"weights": {"functional_test": 0.6, "code_review": 0.4}},
@@ -267,12 +268,14 @@ def json_canonical(value: dict) -> str:
 
 
 def test_event_status_transitions_enforce_readiness_and_persist_schedule(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     event_id = _create_event(organizer, duration_minutes=45)
 
     from app.db import app_session
 
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "live"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"}
+    )
     assert response.status_code == 422, response.text
     with app_session() as session:
         session.execute(
@@ -283,13 +286,21 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
             {"id": str(uuid.uuid4()), "event": event_id},
         )
 
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "configured"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "configured", "reason": "ADM-COVERAGE configured"}
+    )
     assert response.status_code == 200, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "closed"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "closed", "reason": "ADM-COVERAGE closed"}
+    )
     assert response.status_code == 422, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "ready"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "ADM-COVERAGE ready"}
+    )
     assert response.status_code == 200, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "live"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"}
+    )
     assert response.status_code == 422, response.text
     assert response.json()["error"]["details"]["readiness"] == "1 readiness items are unchecked."
 
@@ -306,9 +317,13 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
     assert blocked["starts_at"] is None and blocked["ends_at"] is None
     assert _audit_count("event.status_changed", event_id) == 2
 
-    response = organizer.post(f"/v1/admin/events/{event_id}/readiness/venue_network", json={"state": "na"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/readiness/venue_network", json={"state": "na", "reason": "venue network waived"}
+    )
     assert response.status_code == 200, response.text
-    response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": "live"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "ADM-COVERAGE status drill"}
+    )
     assert response.status_code == 200, response.text
     assert response.json() == {"ok": True, "status": "live"}
 
@@ -326,7 +341,9 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
     assert live["ends_at"] - live["starts_at"] == timedelta(minutes=45)
 
     for target in ("closed", "finalized", "archived"):
-        response = organizer.post(f"/v1/admin/events/{event_id}/status", json={"status": target})
+        response = organizer.post(
+            f"/v1/admin/events/{event_id}/status", json={"status": target, "reason": "ADM-COVERAGE transition"}
+        )
         assert response.status_code == 200, response.text
         assert response.json()["status"] == target
     with app_session() as session:
@@ -345,7 +362,7 @@ def test_event_status_transitions_enforce_readiness_and_persist_schedule(client)
 
 
 def test_stage_lifecycle_controls_persist_state_transitions_and_extensions(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     event_id = _create_event(organizer, duration_minutes=50)
     response = organizer.post(
         f"/v1/admin/events/{event_id}/stages",
@@ -382,7 +399,9 @@ def test_stage_lifecycle_controls_persist_state_transitions_and_extensions(clien
     assert response.status_code == 422, response.text
     response = organizer.post(f"/v1/admin/stages/{stage_id}/control", json={"action": "arm"})
     assert response.status_code == 422, response.text
-    assert response.json()["error"]["details"]["reason"] == "A reason code is required for stage control."
+    # StageControlIn carries the REM-005 mandatory reason; the typed-model
+    # rejection uses the same VALIDATION_ERROR envelope as any other 422.
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
 
     for action in ("seal", "arm", "start"):
         _control(organizer, stage_id, action)
@@ -510,7 +529,10 @@ def test_release_from_ended_enqueues_feedback_and_public_leaderboard_jobs(client
     assert _audit_count("stage.release", stage_id) == 1
 
     # Repeated release while publication is queued is idempotent.
-    response = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    response = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release",
+        json={"action": "release", "reason": "Idempotent release re-check"},
+    )
     assert response.status_code == 200, response.text
     assert response.json()["release_pending"] is True
     with app_session() as session:
@@ -745,7 +767,7 @@ def test_announcement_creation_persists_plain_text_and_rejects_invalid_severity(
     assert _audit_count("announcement.created", event_id) == 1
 
     participant = _staff(client, "p1.team1@example.com")
-    visible = participant.get("/v1/announcements")
+    visible = participant.get("/v1/announcements", params={"event_id": event_id})
     assert visible.status_code == 200, visible.text
     notice = next(item for item in visible.json()["announcements"] if item["body"] == body)
     assert notice["severity"] == "critical"
@@ -753,7 +775,7 @@ def test_announcement_creation_persists_plain_text_and_rejects_invalid_severity(
 
 
 def test_time_adjustment_persists_scoped_delta_and_rejects_invalid_requests(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
     participant_id = _user_id("p1.team1@example.com")
 
     from app.db import app_session
@@ -783,6 +805,7 @@ def test_time_adjustment_persists_scoped_delta_and_rejects_invalid_requests(clie
             "user_id": participant_id,
             "delta_seconds": 120,
             "reason_code": "OUTAGE",
+            "reason": "event-ops time adjustment",
         },
     )
     assert response.status_code == 200, response.text
@@ -913,7 +936,7 @@ def test_live_ops_reports_persisted_counts_stage_order_and_real_health(client):
 
 
 def test_readiness_known_key_updates_state_timestamp_and_audit(client):
-    organizer = _staff(client)
+    organizer = _staff(client, step_up=True)
 
     from app.db import app_session
 
@@ -931,12 +954,16 @@ def test_readiness_known_key_updates_state_timestamp_and_audit(client):
             .one()
         )
     key = item["key"]
-    response = organizer.post(f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": "done"})
+    response = organizer.post(
+        f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": "done", "reason": "readiness state change"}
+    )
     assert response.status_code == 422, response.text
     assert _audit_count("readiness.updated", event_id) == 0
 
     for state in ("checked", "unchecked", "na"):
-        response = organizer.post(f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": state})
+        response = organizer.post(
+            f"/v1/admin/events/{event_id}/readiness/{key}", json={"state": state, "reason": "readiness state change"}
+        )
         assert response.status_code == 200, response.text
         current = organizer.get(f"/v1/admin/events/{event_id}/readiness")
         assert current.status_code == 200, current.text
@@ -992,18 +1019,23 @@ def test_audit_list_filters_and_verify_reports_an_intact_chain(client):
 
     verified = organizer.get("/v1/admin/audit/verify")
     assert verified.status_code == 200, verified.text
-    assert verified.json()["scope"] == "global"
+    # REM-017: verify recomputes every scope's chain, not only the global one
+    assert verified.json()["scope"] == "all"
     assert verified.json()["intact"] is True
     assert verified.json()["broken_at"] is None
+    assert verified.json()["scopes_checked"] >= 1
     assert verified.json()["entries"] == verified.json()["verified"]
 
     from app.db import app_session
 
     with app_session() as session:
-        expected = int(
-            session.execute(text("SELECT count(*) FROM audit.entries WHERE event_scope = 'global'")).scalar_one()
-        )
-    assert verified.json()["entries"] == min(expected, 5000)
+        expected = int(session.execute(text("SELECT count(*) FROM audit.entries")).scalar_one())
+
+    # REM-017: verify recomputes every scope's chain in batches, so the full
+    # log (not only a capped prefix) is recomputed: entries == verified == row
+    # count, regardless of how large the log has grown.
+    assert verified.json()["entries"] == expected
+    assert verified.json()["verified"] == expected
 
 
 def test_system_health_reports_real_database_and_queue_state(client):

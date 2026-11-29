@@ -84,7 +84,7 @@ Implemented in `backend/app/main.py`:
 6. Validation: Pydantic models per endpoint; participant-visible config values come from the stage row, never from the client.
 7. Transaction: handlers run inside `app_session()` (single commit/rollback). The submission path inserts submission + job + outbox + audit in ONE transaction (see `routers/submissions.py`).
 8. Error envelope: every error is `{"error": {"code", "message", "request_id", "details"}}` from the catalog in `errors.py`; unhandled exceptions return 500 `INTERNAL_ERROR` with the request id, never a stack trace.
-9. Response headers: `X-Request-Id`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store` (public, max-age=10 for `/v1/public/*` and `/health`).
+9. Response headers (REM-026 baseline): `X-Request-Id`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store` (public, max-age=10 for `/v1/public/*` and `/health`), `X-Frame-Options: DENY`, `Permissions-Policy: geolocation=(), microphone=(), camera=()`, `Strict-Transport-Security: max-age=31536000; includeSubDomains`, and a restrictive `Content-Security-Policy` (`default-src 'self'`).
 
 Time authority: the only clock used for acceptance and state decisions is `SELECT clock_timestamp()` inside the transaction (`db.db_now`, ADR-012; TIM-01/02). The submission path reads it once after locking the stage row.
 
