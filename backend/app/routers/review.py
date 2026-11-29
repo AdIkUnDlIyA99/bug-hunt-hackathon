@@ -369,9 +369,16 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
             )
         else:
             # REM-012: every other decision terminalizes the item atomically in this FOR UPDATE txn.
+            # Also close any other open items for this submission (e.g., the first item that was
+            # reopened by a prior needs_second_review decision); once any reviewer terminalizes
+            # the submission, the whole review surface must close so open_items == 0 holds
+            # without waiting for the async apply_review_outcome worker.
             s.execute(
-                text("UPDATE app.review_items SET status='decided' WHERE id = CAST(:i AS uuid)"),
-                {"i": item_id},
+                text(
+                    "UPDATE app.review_items SET status='decided' "
+                    "WHERE submission_id = CAST(:sid AS uuid) AND status <> 'decided'"
+                ),
+                {"sid": str(row["submission_id"])},
             )
         s.execute(
             text("UPDATE app.submissions SET status=:st WHERE id = CAST(:sid AS uuid)"),

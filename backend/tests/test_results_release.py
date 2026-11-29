@@ -81,7 +81,7 @@ def test_evaluation_does_not_publish_results_or_live_leaderboard(client):
                 "kind, idempotency_key, payload, payload_hash, status, receipt_code, title, received_at) "
                 "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), "
                 "CAST(:stage AS uuid), CAST(:challenge AS uuid), CAST(:team AS uuid), CAST(:author AS uuid), "
-                "'bug_report', :key, '{}'::jsonb, :hash, 'needs_review', :receipt, 'Evaluate fixture', now())"
+                "'bug_report', :key, '{}'::jsonb, :hash, 'decided', :receipt, 'Evaluate fixture', now())"
             ),
             {
                 "id": str(uuid.uuid4()),
