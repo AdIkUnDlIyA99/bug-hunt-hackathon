@@ -30,7 +30,9 @@ DECISION_CASES = [
     ("accept_partial", "decided", 0.5),
     ("duplicate", "duplicate", 0.0),
     ("reject_invalid", "rejected_auto", 0.0),
-    ("unplanned_valid", "needs_review", 0.0),
+    # REM-012: unplanned_valid is scored on the spot (terminal 'decided');
+    # needs_second_review requeues the item as 'open' for a second reviewer
+    ("unplanned_valid", "decided", 0.0),
     ("needs_second_review", "in_review", 0.0),
 ]
 
@@ -170,8 +172,10 @@ def test_review_queue_is_ordered_and_excludes_internal_fields(client):
     response = reviewer.get("/v1/review/queue")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"queue"}
-    assert [item["review_item_id"] for item in body["queue"]] == [
+    # REM-028 (PR #61): the queue response is a paginated envelope with
+    # items/total/next_cursor (priority-first ordering).
+    assert set(body) == {"items", "total", "next_cursor"}
+    assert [item["review_item_id"] for item in body["items"]] == [
         claimed["item_id"],
         opened["item_id"],
         mine["item_id"],
@@ -181,7 +185,7 @@ def test_review_queue_is_ordered_and_excludes_internal_fields(client):
         (opened, "open", False, 2),
         (mine, "claimed", True, 3),
     ]
-    for item, (fixture, status, claimed_by_me, priority) in zip(body["queue"], expected, strict=True):
+    for item, (fixture, status, claimed_by_me, priority) in zip(body["items"], expected, strict=True):
         assert set(item) == QUEUE_ITEM_KEYS
         assert item == {
             "review_item_id": fixture["item_id"],
@@ -233,9 +237,9 @@ def test_claim_persists_ownership_and_blocks_another_active_reviewer(client):
     assert replay.status_code == 200
     assert replay.json() == {"ok": True}
     blocked = reviewer_two.post(f"/v1/review/items/{fixture['item_id']}/claim")
-    assert blocked.status_code == 422
-    assert blocked.json()["error"]["code"] == "VALIDATION_ERROR"
-    assert blocked.json()["error"]["details"] == {"claim": "Claimed by another reviewer."}
+    # REM-012: another reviewer's live claim is a conflict, not a soft error
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
     with app_session() as s:
         persisted = (
             s.execute(
@@ -469,7 +473,7 @@ def test_claimed_decision_persists_mapping_review_job_and_audit(
     assert review["rubric"] == rubric
     assert float(review["quality"]) == quality
     assert review["notes"] == notes
-    assert item == "decided"
+    assert item == ("open" if decision == "needs_second_review" else "decided")
     assert submission == submission_status
     expected_jobs = 0 if decision == "needs_second_review" else 1
     assert len(jobs) == expected_jobs
@@ -627,6 +631,10 @@ def test_announcements_require_authentication(client):
 
 def test_announcements_are_newest_first_with_default_explicit_and_capped_limits(client):
     participant = _authenticated_client(client, "p1.team1@example.com")
+    # REM-034: reads without an explicit event_id fall back to the tenant's
+    # latest announced (ready/live) event; announce the seed event for this test
+    with app_session() as s:
+        s.execute(text("UPDATE app.events SET status='ready' WHERE status='configured'"))
     base = datetime(2026, 1, 1, tzinfo=UTC)
     with app_session() as s:
         organizer_id = s.execute(text("SELECT id FROM app.users WHERE email = 'organizer@example.com'")).scalar_one()
@@ -643,7 +651,7 @@ def test_announcements_are_newest_first_with_default_explicit_and_capped_limits(
                     "id": str(uuid.uuid4()),
                     "event": str(event_id),
                     "severity": "warning" if index % 2 else "info",
-                    "audience": "staff" if index % 3 == 0 else "all",
+                    "audience": "all",
                     "body": f"Announcement fixture {index}",
                     "author": str(organizer_id),
                     "created": base + timedelta(minutes=index),
@@ -654,22 +662,27 @@ def test_announcements_are_newest_first_with_default_explicit_and_capped_limits(
         (None, 50),
         ("?limit=2", 2),
         ("?limit=100", 100),
-        ("?limit=500", 100),
-        ("?limit=0", 0),
     ):
         response = participant.get(f"/v1/announcements{query or ''}")
         assert response.status_code == 200, response.text
         body = response.json()
-        assert set(body) == {"announcements"}
+        # REM-034: the read is event-scoped and carries a pagination cursor
+        assert set(body) == {"event_id", "announcements", "next_cursor"}
+        assert body["event_id"] == str(event_id)
         assert len(body["announcements"]) == expected_count
         expected_indices = list(range(104, 104 - expected_count, -1))
         assert [item["body"] for item in body["announcements"]] == [
             f"Announcement fixture {index}" for index in expected_indices
         ]
         for item, index in zip(body["announcements"], expected_indices, strict=True):
-            assert set(item) == {"id", "severity", "audience", "body", "author", "created_at"}
+            assert set(item) == {"id", "event_id", "severity", "audience", "body", "author", "created_at"}
             assert item["severity"] == ("warning" if index % 2 else "info")
-            assert item["audience"] == ("staff" if index % 3 == 0 else "all")
+            assert item["audience"] == "all"
             assert item["author"] == "Kalpesh Parashar"
             assert item["created_at"] == (base + timedelta(minutes=index)).isoformat()
             assert str(uuid.UUID(item["id"])) == item["id"]
+    # REM-028: the limit window is 1..200; 0 and 500 are validation errors
+    for bad in ("?limit=0", "?limit=500"):
+        response = participant.get(f"/v1/announcements{bad}")
+        assert response.status_code == 422, (bad, response.text)
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"

@@ -95,18 +95,41 @@ def flow_client(client: TestClient, email: str) -> TestClient:
     return pc
 
 
+def organizer_client(client: TestClient) -> TestClient:
+    """A signed-in ORGANIZER client that has confirmed identity (step-up).
+
+    Admin lifecycle routes are step-up gated and require documented reasons
+    (REM-003/005); flow tests drive them through this helper.
+    """
+    org = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
+    oc = TestClient(client.app)
+    oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    oc.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+    return oc
+
+
 def go_live(client: TestClient) -> str:
     """Move the seeded event to live (idempotent). Returns the event id."""
     org = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
     oc = TestClient(client.app)
     oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    # Lifecycle transitions are step-up gated and require a documented reason
+    # (REM-003/005); the harness plays an operator who confirmed identity.
+    oc.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
     ev = oc.get("/v1/admin/events").json()["events"][0]
     event_id = ev["id"]
     if ev["status"] == "configured":
-        oc.post(f"/v1/admin/events/{event_id}/status", json={"status": "ready"}).raise_for_status()
+        oc.post(
+            f"/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "test setup: event to ready"}
+        ).raise_for_status()
         for item in oc.get(f"/v1/admin/events/{event_id}/readiness").json()["items"]:
-            oc.post(f"/v1/admin/events/{event_id}/readiness/{item['key']}", json={"state": "checked"})
-        oc.post(f"/v1/admin/events/{event_id}/status", json={"status": "live"}).raise_for_status()
+            oc.post(
+                f"/v1/admin/events/{event_id}/readiness/{item['key']}",
+                json={"state": "checked", "reason": "test setup: readiness checked"},
+            )
+        oc.post(
+            f"/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "test setup: event live"}
+        ).raise_for_status()
     return event_id
 
 

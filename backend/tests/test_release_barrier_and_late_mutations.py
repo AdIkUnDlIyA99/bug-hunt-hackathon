@@ -118,12 +118,15 @@ def test_release_blocked_by_open_review_work_until_resolved(client):
     else:
         raise AssertionError("release worker published with open review work")
 
-    blocked = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
-    assert blocked.status_code == 422, blocked.text
-    blocker_details = blocked.json()["error"]["details"]["release_blocked"]
-    assert blocker_details["pending_scoring_jobs"] == 0
-    assert blocker_details["unresolved_submissions"] == 1
-    assert blocker_details["open_review_items"] == 1
+    blocked = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "Publish results"}
+    )
+    # REM-006: open review work trips the finalize/release preflight first,
+    # so the response is the 409 RELEASE_BLOCKED envelope, not the older 422
+    # structured-blockers payload (which still covers pending scoring jobs).
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["code"] == "RELEASE_BLOCKED"
+    assert any("open review" in b for b in blocked.json()["error"]["details"]["blockers"])
 
     # The unpublished released stage stays workable: a reviewer can clear the
     # backlog that blocks publication (legacy recovery path).
@@ -140,7 +143,9 @@ def test_release_blocked_by_open_review_work_until_resolved(client):
 
     worker_drain()  # the enqueued apply_review_outcome job must finish first
 
-    accepted = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    accepted = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "Publish results"}
+    )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["release_pending"] is True
 
@@ -184,7 +189,9 @@ def test_dead_job_blocks_release_until_requeued(client):
     missing = organizer.post(f"/v1/admin/jobs/{uuid.uuid4()!s}/requeue")
     assert missing.status_code == 404
 
-    blocked = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    blocked = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "Publish results"}
+    )
     assert blocked.status_code == 422, blocked.text
     assert blocked.json()["error"]["details"]["release_blocked"]["pending_scoring_jobs"] == 1
 
@@ -199,7 +206,9 @@ def test_dead_job_blocks_release_until_requeued(client):
 
     worker_drain()
 
-    accepted = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    accepted = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "Publish results"}
+    )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["release_pending"] is True
 
@@ -253,15 +262,18 @@ def test_score_surfaces_stay_hidden_in_legacy_released_state(client):
     assert board.json()["visible"] is False
 
     results = pc.get(f"/v1/results/{level_stage_id}")
-    assert results.status_code == 200, results.text
-    assert results.json()["released"] is False
+    # REM-009: pre-publication reads of /v1/results are a hard 409, not a
+    # soft 200 with released=false (consistent with test_results_release).
+    assert results.status_code == 409, results.text
+    assert results.json()["error"]["code"] == "RELEASE_BLOCKED"
 
     team_score = pc.get("/v1/team/score")
     assert team_score.status_code == 200, team_score.text
     level = next(row for row in team_score.json()["levels"] if row["level_no"] == 1)
     assert level["evaluation_status"] == "not_released"
     assert level["components"] == {}
-    assert level["score"] == 0.0
+    # REM-009: point-bearing fields are null (not zero) before publication.
+    assert level["score"] is None
 
     # A real publication run flips every surface at once.
     release_feedback({"stage_id": level_stage_id, "publish": True})
@@ -441,7 +453,9 @@ def test_release_blocked_by_pending_auto_submit_until_scanner_drains(client):
         )
     assert expected_pending >= 1
 
-    blocked = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    blocked = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "Publish results"}
+    )
     assert blocked.status_code == 422, blocked.text
     blocker_details = blocked.json()["error"]["details"]["release_blocked"]
     assert blocker_details["pending_scoring_jobs"] == 0
@@ -454,7 +468,9 @@ def test_release_blocked_by_pending_auto_submit_until_scanner_drains(client):
     # can proceed.
     assert auto_submit.scan_and_submit() >= 1
 
-    accepted = organizer.post(f"/v1/admin/stages/{stage_id}/release", json={"action": "release"})
+    accepted = organizer.post(
+        f"/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "Publish results"}
+    )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["release_pending"] is True
 

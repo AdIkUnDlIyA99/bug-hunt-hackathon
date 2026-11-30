@@ -25,6 +25,7 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from . import jobs
 from .db import app_session, gt_session
@@ -200,6 +201,8 @@ def evaluate_level_submission(payload: dict) -> None:
                 # location: location_coverage is the anti-symptom gate, and a
                 # one-location report must never auto-accept a chain award
                 # (expansion spec 5.1). decide_multi handles 1..N locations.
+                # MANUAL-REVALIDATION (REM-013): multi-flag matching needs a blind-validation
+                # precision gate before production trust.
                 decision = decide_multi(
                     locations,
                     report_text,
@@ -224,14 +227,44 @@ def evaluate_level_submission(payload: dict) -> None:
             claimed_award = False
             if outcome == "accept_full" and decision.bug is not None:
                 bug = decision.bug
-                claimed = claim_award_unit(
-                    session,
-                    event_id=event_id,
-                    stage_id=stage_id,
-                    team_id=team_id,
-                    award_unit_id=bug.code,
-                    submission_id=submission_id,
-                )
+                # REM-053: a concurrent duplicate evaluation job can hit the same unique
+                # constraint between our pre-read and the insert; treat that as
+                # already-claimed (idempotent retry), never a crashed job.
+                try:
+                    with session.begin_nested():
+                        claimed = claim_award_unit(
+                            session,
+                            event_id=event_id,
+                            stage_id=stage_id,
+                            team_id=team_id,
+                            award_unit_id=bug.code,
+                            submission_id=submission_id,
+                        )
+                except IntegrityError:
+                    # Savepoint rolled back; the outer transaction stays usable.
+                    # REM-053 correction: record THIS flag's duplicate outcome
+                    # (the previous flag's outcome must stay untouched) and its
+                    # submission_flag_results row so the aggregate status is right.
+                    outcomes.append("duplicate")
+                    session.execute(
+                        text(
+                            "INSERT INTO app.submission_flag_results "
+                            "(id, submission_id, flag_index, outcome, matched_bug_code, "
+                            "location_score, category_score, alias_evidence, claimed_award) "
+                            "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), :idx, 'duplicate', :mbc, :ls, :cs, :ae, false) "
+                            "ON CONFLICT (submission_id, flag_index) DO NOTHING"
+                        ),
+                        {
+                            "id": str(uuid.uuid4()),
+                            "sid": submission_id,
+                            "idx": idx,
+                            "mbc": matched_code,
+                            "ls": round(float(decision.features.location_score), 4),
+                            "cs": round(float(decision.features.category_score), 4),
+                            "ae": round(float(decision.features.alias_evidence), 4),
+                        },
+                    )
+                    continue
                 if claimed:
                     claimed_award = True
                     awarded.add(bug.code)

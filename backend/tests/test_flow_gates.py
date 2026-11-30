@@ -86,6 +86,7 @@ def test_paused_level_blocks_entry(client):
     org = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
     oc = TestClient(client.app)
     oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    oc.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
     from flow_helpers import stage_id_for
 
     sid = stage_id_for(pcs[0], 1)

@@ -1,7 +1,14 @@
 Status: expanded catalog generated 2026-11-28; sections 2+ below describe the
-v1 fixture and remain the reference for Option B's mirrored fixture
+v1 fixture and remain the design reference for Option B's clean mirrored source
+(no defects planted yet)
 
 # Challenge Design and Ground Truth (Marina, Fall Back)
+
+> **Warning (REM-047): fixtures, not product code.** `challenge-app/` and
+> `challenge-app-option-b/` are deployment artifacts (the packaged challenge
+> participants receive), not platform product code. Any change there - even a
+> one-line "fix" - changes what participants see and what the ground truth
+> scores against, and needs owner sign-off before it is made.
 
 RESTRICTED: organizer material. Neither this file nor the answer key ever
 ships to participants, the participant API, or any frontend bundle.
@@ -34,7 +41,7 @@ pipeline:
   at the one strict search integration check, which is award unit P2-03.
 
 Per-unit details live in the generated answer key; the sections below keep
-the v1 design rationale and the Option B fixture description.
+the v1 design rationale and the Option B clean source description.
 
 ## 1. Design goals
 
@@ -343,3 +350,27 @@ runner (ADR-010) and is a P2 item; the runner switch ships disabled.
   aggregates (scoring weights, caps, taxonomy), never as per-bug data, until
   the stage releases feedback, at which point participants see matched bug
   codes and points for their own submissions only.
+
+## REM-047: Open items in the challenge fixture
+
+Audit finding REM-047 (F-SEC-12/F-SEC-13, 2026-11-28, needs owner decision)
+records two deviations between the shipped fixtures and this catalogue:
+
+- **An additional untracked XSS sink beyond the documented ones.**
+  `challenge-app/public/app.js` interpolates `note.title`, `author_name` and
+  `subject` into `li.innerHTML` in `renderNotes`/`openNote`, in addition to
+  the documented comments XSS sink (BUG list, section 2). It is not in the
+  ground-truth catalogue, so a participant who reports it cannot be scored
+  on it today. **Owner decision needed: track it (add a GT entry, point
+  value, hidden test) or remove it (rebuild the list items with DOM node
+  creation + `textContent`).**
+- **Option B exposes unplanned public admin/auth surfaces.**
+  `challenge-app-option-b` renders note titles/bodies into `innerHTML`
+  (`loadNotes`) and exposes `/admin/overview` without authentication, plus
+  a placeholder cookie logic on `/api/session/cookie` (`main.py`). The
+  fixture README says the defects mirror Option A one-for-one, so these
+  extra surfaces may be untracked or intentional. This is a documented
+  deviation; **Option A (`challenge-app/`) is the canonical challenge app.**
+  Owner decision needed: add the corresponding GT issues and tests for the
+  Option B surfaces, or fix them in the fixture (with the sign-off warning
+  above), before content freeze.

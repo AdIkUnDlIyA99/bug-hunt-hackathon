@@ -8,6 +8,7 @@ import type {
   AuditVerifyResult,
   Dispute,
   ExportFile,
+  FeatureFlag,
   LiveOps,
   LiveStage,
   ReadinessItem,
@@ -229,7 +230,7 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
   const [busy, setBusy] = useState(false)
   const [reasons, setReasons] = useState<Record<string, string>>({})
   const [extendSeconds, setExtendSeconds] = useState<Record<string, string>>({})
-  const [announce, setAnnounce] = useState({ severity: 'info', body: '' })
+  const [announce, setAnnounce] = useState({ severity: 'info', audience: 'all', body: '' })
   const [announceDone, setAnnounceDone] = useState<string | null>(null)
   const [stepUpUntil, setStepUpUntil] = useState<number | null>(null)
   const { nowMs, elevated } = useStepUpWindow(stepUpUntil)
@@ -293,11 +294,14 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
     setError(null)
     setAnnounceDone(null)
     try {
+      // Follow-up (REM-027): AnnouncementIn (admin.py) has no
+      // `audience` field yet, so this selector is inert until the write side
+      // accepts it (DB column + GET filter already exist; default 'all').
       await api<{ ok: boolean }>(`/v1/admin/events/${eventId}/announcements`, {
         method: 'POST',
-        body: { severity: announce.severity, body: announce.body.trim() },
+        body: { severity: announce.severity, body: announce.body.trim(), audience: announce.audience },
       })
-      setAnnounce({ severity: 'info', body: '' })
+      setAnnounce({ severity: 'info', audience: 'all', body: '' })
       setAnnounceDone('Announcement published to every signed-in console.')
     } catch (err) {
       setError(adminErrorText(err))
@@ -427,7 +431,7 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
                           value={extendSeconds[st.id] ?? ''}
                           onChange={(e) => setExtendSeconds((s) => ({ ...s, [st.id]: e.target.value }))}
                         />
-                        <Button size="sm" disabled={busy || !reasonOk || !extendSeconds[st.id]} onClick={() => void extendStage(st.id)}>
+                        <Button size="sm" disabled={busy || !reasonOk || !extendSeconds[st.id]} onClick={() => void extendStage(st.id)} ariaLabel={`Extend stage ${st.name} by ${extendSeconds[st.id] || 0} seconds`}>
                           Extend
                         </Button>
                       </span>
@@ -456,13 +460,22 @@ function LiveOpsSection({ eventId }: { eventId: string }) {
 
       <Panel exhibit="EX-04" title="Announcement composer">
         <form onSubmit={postAnnouncement} className="stack" style={{ gap: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '160px 160px 1fr', gap: 12 }}>
             <Field label="Severity" htmlFor="ann-sev">
               <div className="select-wrap">
                 <select id="ann-sev" className="select" value={announce.severity} onChange={(e) => setAnnounce({ ...announce, severity: e.target.value })}>
                   <option value="info">info</option>
                   <option value="warning">warning</option>
                   <option value="critical">critical</option>
+                </select>
+              </div>
+            </Field>
+            <Field label="Audience" htmlFor="ann-audience" hint="Read side filters by audience (REM-034).">
+              <div className="select-wrap">
+                <select id="ann-audience" className="select" value={announce.audience} onChange={(e) => setAnnounce({ ...announce, audience: e.target.value })}>
+                  <option value="all">all</option>
+                  <option value="participants">participants</option>
+                  <option value="staff">staff</option>
                 </select>
               </div>
             </Field>
@@ -801,8 +814,130 @@ function SystemHealthSection() {
       </div>
       <p className="muted small" style={{ marginTop: 10 }}>
         Code execution is disabled in this deployment (ADR-010); reports are scored by reviewers and organizer-run
-        tests. The runner switch reflects the deployment configuration, not a live toggle.
+        tests. The runner line shows the EFFECTIVE state: the deployment ceiling AND the runtime kill switch below.
       </p>
+    </Panel>
+  )
+}
+
+/* ---------------- reviewer workload (REM-027) ---------------- */
+
+function ReviewerWorkloadSection() {
+  // GET /v1/review/queue (require_staff) already returns a filter-matched
+  // `total`; that count is the reviewer workload summary. Per-status detail
+  // would need status-filtered calls, so this card stays at one fetch.
+  const openQ = useQuery({
+    queryKey: ['admin-review-workload'],
+    queryFn: () => api<{ total: number }>('/v1/review/queue?limit=1'),
+    refetchInterval: 15_000,
+  })
+  if (openQ.isLoading) return <LoadingShell label="Loading reviewer workload" />
+  if (openQ.isError) return <ErrorBanner error={openQ.error} onRetry={() => void openQ.refetch()} />
+  const total = openQ.data?.total ?? 0
+  return (
+    <Panel exhibit="EX-10" title="Reviewer workload">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="panel-2" style={{ padding: 12 }}>
+          <span className="overline" style={{ display: 'block' }}>Actionable review items</span>
+          <span className="mono" style={{ fontSize: 22, color: total > 10 ? 'var(--warn)' : 'var(--paper)' }}>{total}</span>
+          <div className="muted small">open or claimed</div>
+        </div>
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>
+        Counts actionable review items (open or claimed) from the reviewer queue; the review tools live under the
+        reviewer console. Refreshes every 15 seconds.
+      </p>
+    </Panel>
+  )
+}
+
+/* ---------------- operator kill switches (REM-036) ---------------- */
+
+function OperatorKillSwitchesSection() {
+  const queryClient = useQueryClient()
+  const [stepUpUntil, setStepUpUntil] = useState<number | null>(null)
+  const { nowMs } = useStepUpWindow(stepUpUntil)
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const q = useQuery({
+    queryKey: ['admin-ops-flags'],
+    queryFn: () => api<{ flags: FeatureFlag[] }>('/v1/ops/flags'),
+    refetchInterval: 15_000,
+  })
+
+  async function flip(name: string, enabled: boolean) {
+    if (!reason.trim()) {
+      setError('A reason is required for every flag change (it is written to the audit trail).')
+      return
+    }
+    setBusy(name)
+    setError(null)
+    try {
+      await api(`/v1/admin/ops/flags/${name}`, { method: 'POST', body: { enabled, reason: reason.trim() } })
+      await queryClient.invalidateQueries({ queryKey: ['admin-ops-flags'] })
+      await queryClient.invalidateQueries({ queryKey: ['admin-health'] })
+      setReason('')
+    } catch (err) {
+      if (needsStepUp(err)) setStepUpUntil(null)
+      setError(adminErrorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <Panel exhibit="EX-11" title="Operator kill switches">
+      <StepUpPanel stepUpUntil={stepUpUntil} onStepUp={setStepUpUntil} nowMs={nowMs} note="Flag changes require a fresh password confirmation, valid for 5 minutes." />
+      {q.isLoading && <LoadingShell label="Loading feature flags" />}
+      {q.isError && <ErrorBanner error={q.error} onRetry={() => void q.refetch()} />}
+      {q.data && (
+        <>
+          <div className="ruled">
+            {q.data.flags.map((f) => (
+              <KVRow
+                key={f.name}
+                k={f.name.replaceAll('flag_', '').replaceAll('_', ' ')}
+                v={
+                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Chip tone={f.effective_enabled ? 'ok' : 'warn'}>{f.effective_enabled ? 'on' : 'off'}</Chip>
+                    {!f.ceiling_enabled && <Chip tone="muted" title="The environment ceiling denies this capability; it cannot be enabled at runtime">locked by config</Chip>}
+                    {f.overlay_enabled === false && <Chip tone="warn" title={f.reason ?? undefined}>runtime off</Chip>}
+                    <ConfirmButton
+                      label={busy === f.name ? 'Working' : f.effective_enabled ? 'Disable' : 'Enable'}
+                      onConfirm={() => void flip(f.name, !f.effective_enabled)}
+                      disabled={busy !== null || (!f.effective_enabled && !f.ceiling_enabled)}
+                      title={!f.effective_enabled && !f.ceiling_enabled ? 'The boot configuration denies this capability; a runtime flip cannot enable it' : 'Requires a reason and identity confirmation'}
+                    />
+                  </span>
+                }
+                mono={false}
+              />
+            ))}
+          </div>
+          <div className="field" style={{ marginTop: 12 }}>
+            <label className="field-label" htmlFor="flag-reason">Reason for the next change (required, audited)</label>
+            <input
+              id="flag-reason"
+              className="input"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              placeholder="e.g. incident I-12: pausing intake while the queue drains"
+            />
+          </div>
+          {error && (
+            <div className="field-error" role="alert" style={{ marginTop: 8 }}>
+              {error}
+            </div>
+          )}
+          <p className="muted small" style={{ marginTop: 10 }}>
+            Runtime switches can only disable a capability (submissions, disputes, auto-submit, hidden tests, the
+            runner, AI assessment); the environment ceiling in the deployment configuration stays the fail-closed
+            limit. Every change is written to the audit trail and reaches the worker on its next cycle.
+          </p>
+        </>
+      )}
     </Panel>
   )
 }
@@ -871,6 +1006,8 @@ export default function AdminDashboard() {
       <AuditSection />
       <DisputesSection />
       <SystemHealthSection />
+      <ReviewerWorkloadSection />
+      <OperatorKillSwitchesSection />
     </div>
   )
 }

@@ -16,6 +16,7 @@ from ..db import app_session, db_now, uuid7
 from ..deps import Principal, get_principal, rate_limit, require_admin, require_organizer, step_up_verified
 from ..errors import ApiError
 from ..scoring import add_ledger_entry
+from ..tenancy import require_event_in_tenant
 
 router = APIRouter(tags=["malpractice"])
 TYPES = (
@@ -63,14 +64,17 @@ class PenaltyIn(BaseModel):
     confirm: bool
 
 
-def _incident_row(s, incident_id: str):
+def _incident_row(s, incident_id: str, tenant_id: str):
     row = (
         s.execute(
             text("""SELECT i.*, t.name AS team_name, u.name AS participant_name, st.name AS round_name
-        FROM app.incidents i JOIN app.teams t ON t.id=i.team_id
-        LEFT JOIN app.users u ON u.id=i.participant_id LEFT JOIN app.stages st ON st.id=i.stage_id
-        WHERE i.id=CAST(:id AS uuid)"""),
-            {"id": incident_id},
+        FROM app.incidents i
+        JOIN app.events e ON e.id = i.event_id
+        JOIN app.teams t ON t.id = i.team_id
+        LEFT JOIN app.users u ON u.id = i.participant_id
+        LEFT JOIN app.stages st ON st.id = i.stage_id
+        WHERE i.id = CAST(:id AS uuid) AND e.tenant_id = CAST(:tid AS uuid)"""),
+            {"id": incident_id, "tid": tenant_id},
         )
         .mappings()
         .first()
@@ -110,10 +114,12 @@ def ingest(body: TelemetryIn, request: Request, p: Principal = Depends(get_princ
             s.execute(
                 text("""SELECT t.id AS team_id,t.event_id,u.tenant_id,st.id AS stage_id
             FROM app.team_members tm JOIN app.teams t ON t.id=tm.team_id
+            JOIN app.events e ON e.id=t.event_id
             JOIN app.users u ON u.id=tm.user_id
             LEFT JOIN LATERAL (SELECT id FROM app.stages WHERE event_id=t.event_id AND status='active' ORDER BY ordinal DESC LIMIT 1) st ON true
-            WHERE tm.user_id=CAST(:uid AS uuid) ORDER BY tm.joined_at DESC LIMIT 1 FOR UPDATE OF t"""),
-                {"uid": p.id},
+            WHERE tm.user_id=CAST(:uid AS uuid) AND e.tenant_id=CAST(:tid AS uuid)
+            ORDER BY tm.joined_at DESC LIMIT 1 FOR UPDATE OF t"""),
+                {"uid": p.id, "tid": p.tenant_id},
             )
             .mappings()
             .first()
@@ -269,6 +275,7 @@ def list_incidents(
         "offset": offset,
     }
     with app_session() as s:
+        require_event_in_tenant(s, event_id, p.tenant_id)
         total = s.execute(
             text(
                 "SELECT count(*) FROM app.incidents i "
@@ -306,7 +313,7 @@ def list_incidents(
 @router.get("/admin/incidents/{incident_id}")
 def get_incident(incident_id: str, p: Principal = Depends(require_organizer)):
     with app_session() as s:
-        row = _incident_row(s, incident_id)
+        row = _incident_row(s, incident_id, p.tenant_id)
         events = (
             s.execute(
                 text(
@@ -352,7 +359,7 @@ def get_incident(incident_id: str, p: Principal = Depends(require_organizer)):
 @router.patch("/admin/incidents/{incident_id}/status")
 def set_status(incident_id: str, body: StatusIn, request: Request, p: Principal = Depends(require_organizer)):
     with app_session() as s:
-        row = _incident_row(s, incident_id)
+        row = _incident_row(s, incident_id, p.tenant_id)
         if body.status not in STATUS_TRANSITIONS[row["status"]]:
             raise ApiError("VALIDATION_ERROR", details={"status": f"Cannot change {row['status']} to {body.status}."})
         s.execute(
@@ -392,7 +399,7 @@ def add_note(incident_id: str, body: NoteIn, request: Request, p: Principal = De
     if not text_body:
         raise ApiError("VALIDATION_ERROR")
     with app_session() as s:
-        row = _incident_row(s, incident_id)
+        row = _incident_row(s, incident_id, p.tenant_id)
         s.execute(
             text(
                 "INSERT INTO app.incident_notes(id,incident_id,admin_id,body) VALUES(CAST(:id AS uuid),CAST(:incident AS uuid),CAST(:admin AS uuid),:body)"
@@ -424,7 +431,7 @@ def issue_warning(incident_id: str, body: NoteIn, request: Request, p: Principal
     if not text_body:
         raise ApiError("VALIDATION_ERROR")
     with app_session() as s:
-        row = _incident_row(s, incident_id)
+        row = _incident_row(s, incident_id, p.tenant_id)
         s.execute(
             text(
                 "INSERT INTO app.warnings(id,incident_id,event_id,team_id,participant_id,admin_id,body) VALUES(CAST(:id AS uuid),CAST(:incident AS uuid),CAST(:event AS uuid),CAST(:team AS uuid),CAST(:participant AS uuid),CAST(:admin AS uuid),:body)"
@@ -474,9 +481,10 @@ def apply_penalty(incident_id: str, body: PenaltyIn, request: Request, p: Princi
         row = (
             s.execute(
                 text(
-                    "SELECT i.*,e.tenant_id FROM app.incidents i JOIN app.events e ON e.id=i.event_id WHERE i.id=CAST(:id AS uuid) FOR UPDATE OF i"
+                    "SELECT i.*,e.tenant_id FROM app.incidents i JOIN app.events e ON e.id=i.event_id "
+                    "WHERE i.id=CAST(:id AS uuid) AND e.tenant_id=CAST(:tid AS uuid) FOR UPDATE OF i"
                 ),
-                {"id": incident_id},
+                {"id": incident_id, "tid": p.tenant_id},
             )
             .mappings()
             .first()

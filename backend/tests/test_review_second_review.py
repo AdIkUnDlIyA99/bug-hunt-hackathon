@@ -28,7 +28,10 @@ def test_needs_second_review_creates_independent_review_task(client):
                     "JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.events e ON e.id = t.event_id "
                     "JOIN app.challenge_versions cv ON cv.event_id = e.id "
-                    "WHERE u.email = 'p1.team1@example.com' LIMIT 1"
+                    # Pin the option-A (papyrus) challenge: it still has GT bugs;
+                    # the clean option-B marina challenge would leave the GT
+                    # lookup below empty. The seeded event carries both.
+                    "WHERE u.email = 'p1.team1@example.com' AND cv.slug = 'papyrus' LIMIT 1"
                 )
             )
             .mappings()
@@ -39,6 +42,7 @@ def test_needs_second_review_creates_independent_review_task(client):
         from app.db import gt_session
 
         with gt_session() as g:
+            # challenge_version_id comes from the papyrus-pinned JOIN above.
             bug = (
                 g.execute(
                     text(
@@ -125,7 +129,10 @@ def test_needs_second_review_creates_independent_review_task(client):
         ).scalar_one()
 
     assert len(rows) == 2
-    assert rows[0]["status"] == "decided"
+    # REM-012: the first item is reopened for the second reviewer (status='open',
+    # claim cleared); only the new second-review item below carries 'decided'
+    # once an independent reviewer closes it.
+    assert rows[0]["status"] == "open"
     assert rows[1]["status"] == "open"
     assert rows[1]["reason"] == "needs_second_review"
     assert submission_status == "in_review"
@@ -165,6 +172,12 @@ def test_needs_second_review_creates_independent_review_task(client):
         },
     )
     assert second_decision.status_code == 200, second_decision.text
+
+    # REM-012: the first item was reopened by the needs_second_review decision;
+    # the apply_review_outcome worker (enqueued by the second reviewer's
+    # accept_full) closes all open items for this submission. Drain so the
+    # first item is terminalized before the final-state assertions.
+    worker_drain()
 
     with app_session() as s:
         final_status = s.execute(
